@@ -8,11 +8,13 @@
 -- UI-07 Khung/resize | UI-08 Logo | UI-09 Cuộn chung | UI-10 Thông tin
 -- UI-11 Inventory | UI-12 Bố cục chức năng | UI-13 Hàm tạo nút
 -- UI-14 Áp config lúc mở | UI-15 KHAI BÁO NÚT | UI-16 Khởi tạo có cleanup
+-- UI-STATS-INFO1/INFO2/PETS: render ba vùng; UI-STATS-WORKER: cập nhật/dọn.
 -- Tìm lỗi: không lưu -> UI-02/UI-04; sai bố cục -> UI-06..UI-12;
 -- bấm không chạy -> UI-13 rồi logic AF-* trong event 1.lua.
 -- ============================================================================
 -- [UI-00] KHỞI CHẠY / NHẬN CẤU HÌNH NGOÀI
 local state = ...
+local scriptStartedAt = os.clock()
 local env = getgenv()
 local launchConfig = env.DuyDuyConfig
 env.DuyDuyConfig = nil
@@ -201,9 +203,13 @@ assert(type(source)=="string" and source:find("-- DUY_DUY_EVENT_MODULE_V1",1,tru
     "Upload event 1.lua as event.lua to duyvip209 before using this UI.")
 local eventChunk, compileProblem = loadstring(source,"@duyvip209/event.lua")
 assert(eventChunk,compileProblem)
-local features = eventChunk(state and state.eventContext)
+local eventContext = state and state.eventContext or {}
+if type(eventContext)~="table" then eventContext={} end
+if eventContext.startedAt==nil then eventContext.startedAt=scriptStartedAt end
+local features = eventChunk(eventContext)
 assert(type(features)=="table" and type(features.Stop)=="function"
-    and type(features.AutoFarm)=="table","Invalid Duy Duy event module")
+    and type(features.AutoFarm)=="table" and type(features.Statistics)=="table",
+    "Update event 1.lua as event.lua: statistics module is required")
 -- [UI-04] RUNTIME — thay bản cũ, auto-save, API và dọn UI/worker khi đóng
 local previous = env.DuyDuyController
 if previous and previous.Stop then previous.Stop() end
@@ -212,6 +218,7 @@ local registry = createRegistry(nil)
 local connections, registered = {}, {}
 local restoring = true
 local saveJob
+local statsJob
 local gui = Instance.new("ScreenGui")
 gui.Name = "DuyDuyAdminCommand"
 gui.ResetOnSpawn = false
@@ -250,6 +257,7 @@ local function stop()
     if controller.stopped then return end
     controller.stopped = true
     registry.ready = false
+    if statsJob then pcall(task.cancel,statsJob); statsJob=nil end
     local ok = pcall(features.Stop)
     if not ok then warn("[Duy Duy] Feature cleanup failed.") end
     -- Giữ lựa chọn đã lưu; dừng worker không phải là người dùng tắt toggle.
@@ -333,7 +341,7 @@ local function text(parent, value, x, y, w, h, dark)
     label.BackgroundTransparency = 1
     label.ZIndex = 5
     if dark then
-        label.TextColor3 = Color3.fromRGB(42,43,49)
+        label.TextColor3 = Color3.fromRGB(69,70,76)
         local outline = label:FindFirstChildOfClass("UIStroke")
         if outline then outline:Destroy() end
     else
@@ -474,25 +482,59 @@ scroll.ClipsDescendants = true
 scroll.Parent = panel
 
 -- Hai vùng thông tin để thiết kế nội dung sau.
--- [UI-10] INFORMATION — hai ô thông tin, hiện chưa nối dữ liệu
+-- [UI-10] INFORMATION — chỉ dựng nhãn; dữ liệu/tính toán nằm ở ST-INFO1/2.
+local informationLabels={}
+local informationBoxes={}
+local rowCounts={6,4}
 for index=1,2 do
-    local box = group(scroll,"Information"..index,(index-1)*352,0,336,74)
+    local box = group(scroll,"Information"..index,(index-1)*352,0,336,0)
+    box.AutomaticSize=Enum.AutomaticSize.Y
+    informationBoxes[index]=box
     header(box,"INFORMATION "..index,336)
-    local placeholder = text(box,"—",16,38,304,28,true)
-    placeholder.TextXAlignment = Enum.TextXAlignment.Center
+    informationLabels[index]={}
+    local rows=group(box,"Rows",8,36,320,0)
+    rows.AutomaticSize=Enum.AutomaticSize.Y
+    local layout=Instance.new("UIListLayout")
+    layout.Padding=UDim.new(0,6)
+    layout.SortOrder=Enum.SortOrder.LayoutOrder
+    layout.Parent=rows
+    for row=1,rowCounts[index] do
+        local label=text(rows,"Wait...",0,0,320,24,true)
+        label.Name="Row"..row
+        label.LayoutOrder=row
+        label.AutomaticSize=Enum.AutomaticSize.Y
+        label.TextScaled=false
+        label.TextSize=20
+        label.TextWrapped=true
+        label.RichText=true
+        label.TextXAlignment=Enum.TextXAlignment.Left
+        label.TextYAlignment=Enum.TextYAlignment.Top
+        informationLabels[index][row]=label
+    end
 end
 
 -- Vùng kiểm tra kho; chưa đọc hoặc sửa inventory.
--- [UI-11] INVENTORY — phần hiển thị kho, hiện chưa nối dữ liệu
-local inventory = group(scroll,"Inventory",0,86,688,108)
+-- [UI-11] INVENTORY — sprite native, số lượng góc phải, tên đầy đủ xuống dòng.
+local inventory = group(scroll,"Inventory",0,266,688,0)
+inventory.AutomaticSize=Enum.AutomaticSize.Y
 header(inventory,"CHECK INVENTORY",688)
-local hint = text(inventory,"Content coming soon",20,54,648,25,true)
+local hint = text(inventory,"Wait...",20,42,648,28,true)
+hint.TextScaled=false
+hint.TextSize=17
 hint.TextXAlignment = Enum.TextXAlignment.Center
 hint.TextColor3 = Color3.fromRGB(135,137,144)
+local petList=group(inventory,"Pets",0,38,688,0)
+petList.AutomaticSize=Enum.AutomaticSize.Y
+local petGrid=Instance.new("UIGridLayout")
+petGrid.CellSize=UDim2.new(0.25,-12,0,122)
+petGrid.CellPadding=UDim2.fromOffset(16,12)
+petGrid.FillDirectionMaxCells=4
+petGrid.SortOrder=Enum.SortOrder.LayoutOrder
+petGrid.Parent=petList
 
 -- Vùng chức năng; logic thực tế nằm trong event 1.lua (GitHub: event.lua).
 -- [UI-12] FUNCTIONS LAYOUT — grid và tự tăng chiều dài nội dung
-local functions = group(scroll,"Functions",0,212,688,0)
+local functions = group(scroll,"Functions",0,354,688,0)
 functions.AutomaticSize = Enum.AutomaticSize.Y
 header(functions,"FUNCTIONS",688)
 local list = group(functions,"List",0,36,688,0)
@@ -508,6 +550,162 @@ grid.CellPadding = UDim2.fromOffset(16,6)
 grid.FillDirectionMaxCells = 2
 grid.SortOrder = Enum.SortOrder.LayoutOrder
 grid.Parent = list
+local function repositionFunctions()
+    local logicalHeight=inventory.AbsoluteSize.Y/math.max(0.1,scale.Scale)
+    local y=inventory.Position.Y.Offset+logicalHeight+16
+    if math.abs(functions.Position.Y.Offset-y)>0.5 then
+        functions.Position=UDim2.fromOffset(0,y)
+    end
+end
+connections[#connections+1]=inventory:GetPropertyChangedSignal("AbsoluteSize"):Connect(repositionFunctions)
+connections[#connections+1]=inventory:GetPropertyChangedSignal("Position"):Connect(repositionFunctions)
+local function repositionInventory()
+    local height=math.max(informationBoxes[1].AbsoluteSize.Y,informationBoxes[2].AbsoluteSize.Y)
+        /math.max(0.1,scale.Scale)
+    local y=height+16
+    if math.abs(inventory.Position.Y.Offset-y)>0.5 then inventory.Position=UDim2.fromOffset(0,y) end
+end
+for _,box in ipairs(informationBoxes) do
+    connections[#connections+1]=box:GetPropertyChangedSignal("AbsoluteSize"):Connect(repositionInventory)
+end
+
+-- ============================================================================
+-- [UI-STATS] RENDER ONLY — số liệu/baseline/rate do ST-* trong event 1.lua cung cấp.
+local function formatNumber(value)
+    if type(value)~="number" then return "Wait..." end
+    local sign=value<0 and "-" or ""
+    local n=math.abs(value)
+    if n>=1e15 then return sign..string.format("%.2e",n):gsub("e%+","e") end
+    for _,unit in ipairs({{1e12,"T"},{1e9,"B"},{1e6,"M"},{1e3,"K"}}) do
+        if n>=unit[1] then
+            local s=string.format("%.2f",n/unit[1]):gsub("0+$",""):gsub("%.$","")
+            return sign..s..unit[2]
+        end
+    end
+    local s=string.format("%.2f",n):gsub("0+$",""):gsub("%.$","")
+    return sign..s
+end
+local function growthText(value)
+    if value==nil then return "" end
+    if value==0 then return " | 0/h" end
+    local color=value>0 and "#51A932" or "#D25252"
+    local arrow=value>0 and "↑ " or "↓ "
+    return ' | <font color="'..color..'">'..arrow..formatNumber(math.abs(value))..'/h</font>'
+end
+local function setText(label,value)
+    if label.Text~=value then label.Text=value end
+end
+-- [UI-STATS-INFO1] — sáu dòng của bảng bên trái.
+local function renderInfo1(data)
+    local rows=informationLabels[1]
+    setText(rows[1],"Coins: "..formatNumber(data.coins)..growthText(data.coinRate))
+    setText(rows[2],"Diamonds: "..formatNumber(data.diamonds)..growthText(data.diamondRate))
+    setText(rows[3],"Zone: "..tostring(data.zone or "X"))
+    setText(rows[4],"Pet slots: "..formatNumber(data.equipped).." / "..formatNumber(data.petSlots))
+    setText(rows[5],"Egg slots: "..formatNumber(data.eggSlots))
+    local seconds=math.floor(data.elapsed or 0)
+    setText(rows[6],("Uptime: %02d:%02d:%02d"):format(math.floor(seconds/3600),
+        math.floor(seconds/60)%60,seconds%60))
+end
+-- [UI-STATS-INFO2] — chỉ hiện tăng pet dương; tốc độ trứng chờ đủ1h.
+local function renderInfo2(data)
+    local rows=informationLabels[2]
+    for index,kind in ipairs({"Huge","Titanic","Gargantuan"}) do
+        setText(rows[index],kind..": "..string.format("%.0f",data.counts[kind] or 0)
+            ..growthText(data.rates[kind]))
+    end
+    setText(rows[4],"Eggs/h: "..(data.eggRate~=nil and formatNumber(data.eggRate) or "Wait..."))
+end
+-- [UI-STATS-PETS] — thẻ theo key, chỉ sửa/chèn/xóa phần đã đổi.
+local cards={}
+local previousSignature
+local textService=game:GetService("TextService")
+local function renderInventory(data)
+    if data.signature==previousSignature then return end
+    local present={}
+    local maxNameHeight=38
+    for index,row in ipairs(data.rows) do
+        if controller.stopped then return end
+        if index%32==0 then task.wait() end
+        if controller.stopped then return end
+        present[row.key]=true
+        local card=cards[row.key]
+        if not card then
+            local box=group(petList,"Pet",0,0,160,122)
+            local image=Instance.new("ImageLabel")
+            image.Name="Icon"
+            image.BackgroundTransparency=1
+            image.AnchorPoint=Vector2.new(0.5,0)
+            image.Position=UDim2.new(0.5,0,0,3)
+            image.Size=UDim2.fromOffset(68,68)
+            image.ScaleType=Enum.ScaleType.Fit
+            image.Parent=box
+            local title=text(box,"",6,76,148,38,true)
+            title.Name="FullName"
+            title.Size=UDim2.new(1,-12,0,38)
+            title.TextScaled=false
+            title.TextSize=16
+            title.TextWrapped=true
+            title.TextXAlignment=Enum.TextXAlignment.Center
+            title.TextYAlignment=Enum.TextYAlignment.Top
+            local amount=text(box,"",0,2,76,22,true)
+            amount.Name="Quantity"
+            amount.AnchorPoint=Vector2.new(1,0)
+            amount.Position=UDim2.new(1,-3,0,2)
+            amount.TextScaled=false
+            amount.TextSize=15
+            amount.TextXAlignment=Enum.TextXAlignment.Right
+            amount.ZIndex=8
+            card={box=box,image=image,title=title,amount=amount,nameHeight=38}
+            cards[row.key]=card
+        end
+        card.box.LayoutOrder=index
+        if card.image.Image~=row.icon then card.image.Image=row.icon end
+        if card.title.Text~=row.name then
+            card.title.Text=row.name
+            local bounds=textService:GetTextSize(row.name,16,card.title.Font,Vector2.new(148,10000))
+            card.nameHeight=math.max(38,math.ceil(bounds.Y)+6)
+            card.title.Size=UDim2.new(1,-12,0,card.nameHeight)
+        end
+        maxNameHeight=math.max(maxNameHeight,card.nameHeight)
+        setText(card.amount,"×"..string.format("%.0f",row.amount))
+    end
+    for key,card in pairs(cards) do
+        if not present[key] then card.box:Destroy();cards[key]=nil end
+    end
+    petGrid.CellSize=UDim2.new(0.25,-12,0,84+maxNameHeight)
+    hint.Visible=#data.rows==0
+    hint.Text="No matching pets"
+    previousSignature=data.signature
+end
+-- [UI-STATS-WORKER] — một worker hiển thị, hủy qua lifecycle UI khi đóng/reload.
+local function startStatistics()
+    if statsJob then return end
+    local statistics=features.Statistics
+    local lastErrors={}
+    local function update(key,reader,render)
+        local ok,value=pcall(reader)
+        if ok and value and not controller.stopped then ok,value=pcall(render,value) end
+        if not ok then
+            local problem=tostring(value)
+            if lastErrors[key]~=problem then
+                lastErrors[key]=problem
+                warn("[Duy Duy / "..key.."] "..problem)
+            end
+        else lastErrors[key]=nil end
+    end
+    statsJob=task.defer(function()
+        while not controller.stopped do
+            if gui.Enabled then
+                update("Info1",statistics.ReadInfo1,renderInfo1)
+                update("Info2",statistics.ReadInfo2,renderInfo2)
+                update("Inventory",statistics.ReadInventory,renderInventory)
+            end
+            task.wait(1)
+        end
+    end)
+end
+
 -- 4. HÀM TẠO CONTROL — UI và script ngoài cùng đi qua registry.
 -- [UI-13] CONTROL HELPERS — tạo nút, đăng ký flag, nối callback sang event
 local function createToggle(id,caption)
@@ -544,6 +742,9 @@ local function createClose()
 end
 -- [UI-14] STARTUP CONFIG — gộp saved/launcher trước khi kích hoạt nút
 local function finish()
+    -- Chụp baseline trước khi áp cấu hình có thể bật AutoFarm.
+    local captured, captureProblem=pcall(features.Statistics.Start)
+    if not captured then warn("[Duy Duy / Statistics] "..tostring(captureProblem)) end
     -- Chỉ áp cấu hình sau khi đã tạo hết control, và đã hợp nhất override.
     local known, merged = {}, {}
     for _,entry in ipairs(registry:List()) do
@@ -574,6 +775,7 @@ local function finish()
     gui.Parent = pg
     resize()
     saveNow()
+    startStatistics()
     return controller
 end
 
