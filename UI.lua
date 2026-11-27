@@ -624,10 +624,18 @@ local function renderInventory(data)
     if data.signature==previousSignature then return end
     local present={}
     local maxNameHeight=38
+    -- Không dồn cả kho vào một frame, kể cả danh sách dưới32thẻ.
+    -- Mỗi lô tối đa3thẻ hoặc khoảng1.5ms; một thẻ đơn lẻ không thể ngắt giữa chừng.
+    local batchStarted,batchCount=os.clock(),0
+    local function yieldBatch()
+        if batchCount>=3 or os.clock()-batchStarted>=0.0015 then
+            task.wait()
+            batchStarted,batchCount=os.clock(),0
+        end
+        return controller.stopped
+    end
     for index,row in ipairs(data.rows) do
-        if controller.stopped then return end
-        if index%32==0 then task.wait() end
-        if controller.stopped then return end
+        if yieldBatch() then return end
         present[row.key]=true
         local card=cards[row.key]
         if not card then
@@ -669,9 +677,14 @@ local function renderInventory(data)
         end
         maxNameHeight=math.max(maxNameHeight,card.nameHeight)
         setText(card.amount,"×"..string.format("%.0f",row.amount))
+        batchCount+=1
     end
     for key,card in pairs(cards) do
-        if not present[key] then card.box:Destroy();cards[key]=nil end
+        if not present[key] then
+            if yieldBatch() then return end
+            card.box:Destroy();cards[key]=nil
+            batchCount+=1
+        end
     end
     petGrid.CellSize=UDim2.new(0.25,-12,0,84+maxNameHeight)
     hint.Visible=#data.rows==0
