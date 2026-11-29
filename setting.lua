@@ -1,4 +1,4 @@
-
+-- DUY_DUY_SETTINGS_V1
 -- Chức năng nền độc lập; không tải mã từ tài khoản khác.
 local moduleFactories={}
 
@@ -1711,6 +1711,50 @@ return features
 end
 
 -- ==================== CẤU HÌNH / VÒNG ĐỜI ====================
+-- ANTI-AFK: luôn bật, không có control/launcher flag để tắt.
+local antiAfkStop
+local function startAntiAfk()
+ local env=getgenv()
+ local previous=env.DuyDuy209AntiAfk
+ if previous then previous() end
+ local input=game:GetService("UserInputService")
+ local native=type(keypress)=="function" and type(keyrelease)=="function"
+ local send
+ if native then
+  send=function(down) if down then keypress(0x20) else keyrelease(0x20) end end
+ else
+  local ok,virtual=pcall(function()return input:CreateVirtualInput()end)
+  if ok and virtual then send=function(down)virtual:SendKey(down,Enum.KeyCode.Space,false)end end
+ end
+ if not send then warn("[Duy Duy / Anti-AFK] Executor không hỗ trợ gửi phím.");return end
+ local active,pressed=true,false
+ local connection,pulse
+ local cleanup
+ cleanup=function()
+  active=false
+  if connection then connection:Disconnect();connection=nil end
+  if pulse then pcall(task.cancel,pulse);pulse=nil end
+  if pressed then pcall(send,false);pressed=false end
+  if env.DuyDuy209AntiAfk==cleanup then env.DuyDuy209AntiAfk=nil end
+ end
+ antiAfkStop=cleanup
+ env.DuyDuy209AntiAfk=cleanup
+ local nextInput=os.clock()+60
+ connection=game:GetService("RunService").Heartbeat:Connect(function()
+  if not active or pulse or os.clock()<nextInput then return end
+  nextInput=os.clock()+60
+  if input:GetFocusedTextBox() or (native and type(isrbxactive)=="function" and not isrbxactive()) then return end
+  pulse=task.defer(function()
+   if not active then pulse=nil;return end
+   pressed=true
+   local ok=pcall(send,true)
+   if ok then task.wait(0.08) end
+   local released=pcall(send,false)
+   pressed=not released;pulse=nil
+   if not ok or not released then warn("[Duy Duy / Anti-AFK] Không gửi được Space.") end
+  end)
+ end)
+end
 local api={}
 api.Defaults={FarmAutoTap=true,FarmInfinityPetSpeed=true,FarmFastFarm=true,
  FarmAutoCollectOrb=true,OptimizeDisableLootBoxes=true,OptimizeDisableObjects=true,
@@ -1742,6 +1786,7 @@ local function suppressGameUI(on)
  uiConnections[#uiConnections+1]=pg.ChildAdded:Connect(hide)
 end
 function api.Stop()
+ if antiAfkStop then antiAfkStop();antiAfkStop=nil end
  restoreGameUI()
  for flag in pairs(api.Defaults) do
   if all[flag] then pcall(all[flag].duy,false,all) end
@@ -1771,6 +1816,7 @@ function api.Configure(config,gui)
  local super=all.OptimizeSuper
  local original=super.duy
  super.duy=function(on,shared) original(on,shared);suppressGameUI(on) end
+ startAntiAfk()
  return all
 end
 return api
