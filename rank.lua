@@ -706,6 +706,15 @@ local telemetry={}
 local configuredTarget
 local instancing=require(lib.Client.InstancingCmds)
 local costCache={}
+local rebirthCmds=require(lib.Client.RebirthCmds)
+local masteryCmds=require(lib.Client.MasteryCmds)
+local xpPotions=require(lib.Client.XPPotionCmds)
+local variables=require(lib.Variables)
+local autoRebirth=false
+local progressionJob
+local masteryChoice=""
+local progress=independentState.progression or {nextRebirth=0,nextPotion=0}
+independentState.progression=progress
 local function cost(number)
  if costCache[number]~=nil then return costCache[number] end
  local id=ranks.RankIDFromNumber(number)
@@ -767,7 +776,12 @@ function features.RankStatistics.Read()
    quests[stars]={title=questCmds.MakeTitle(goal) or "Quest",current=goal.Progress,target=goal.Amount,stars=stars}
   end
  end
- return {rank=number,current=current,required=required,remaining=required and math.max(0,required-current),
+ local nextRebirth=rebirthCmds.GetNextRebirth()
+ return {rank=number,rebirths=data.Rebirths or 0,nextRebirth=nextRebirth and nextRebirth.RebirthNumber,
+  rebirthArea=nextRebirth and nextRebirth.ZoneNumberRequired,masteryStatus=progress.status,
+  selectedMastery=masteryChoice~="" and masteryChoice or nil,
+  masteryLevel=masteryChoice~="" and masteryCmds.GetLevel(masteryChoice) or nil,
+  current=current,required=required,remaining=required and math.max(0,required-current),
   quests=quests,totalStars=earned,starsPer5=rate and rate*300,
   eta=needed==0 and 0 or (rate and needed and needed/rate),targetRank=target,maxRank=number>=maxRank}
 end
@@ -779,6 +793,116 @@ local function haltQuest()
   startedQuest=false
  end
 end
+-- [RK-PROGRESSION] Không tiêu lọ nếu chưa chọn mastery; giữ pending qua reload.
+local function ultraCount()
+ local data=save.Get()
+ local total=0
+ for _,item in pairs(data and (data.XPPotion or (data.Inventory and data.Inventory.XPPotion)) or {}) do
+  if item.id=="Ultra Mastery" and not item._lk then total+=item._am or 1 end
+ end
+ return total
+end
+local function advanceRebirthScreen()
+ if os.clock()<(progress.nextSlide or 0) then return end
+ progress.nextSlide=os.clock()+1.5
+ progress.slideMethod=(progress.slideMethod or 0)%2+1
+ local ok=false
+ if progress.slideMethod==1 then ok=pcall(function()
+  local manager=game:GetService("VirtualInputManager")
+  manager:SendMouseButtonEvent(0,0,0,true,game,0)
+  manager:SendMouseButtonEvent(0,0,0,false,game,0)
+ end) end
+ if not ok then
+  pcall(function()
+   local user=game:GetService("VirtualUser")
+   local camera=workspace.CurrentCamera
+   if camera then user:CaptureController();user:Button1Down(Vector2.zero,camera.CFrame);user:Button1Up(Vector2.zero,camera.CFrame) end
+  end)
+ end
+end
+local function progressionStep()
+ local data=save.Get()
+ if not data then return end
+ local now=os.clock()
+ if variables.IsRebirthing then haltQuest();advanceRebirthScreen();return end
+ if instancing.GetInstanceID()~=nil then
+  if autoRebirth and not enabledRank and now>=(progress.nextLeave or 0) then progress.nextLeave=now+5;instancing.Leave() end
+  return
+ end
+ if progress.rebirthPending then
+  if (data.Rebirths or 0)>=progress.rebirthPending.target then progress.rebirthPending=nil
+  elseif now<progress.rebirthPending.untilAt then return
+  else progress.rebirthPending=nil;progress.nextRebirth=now+10 end
+ end
+ if autoRebirth and now>=(progress.nextRebirth or 0) then
+  local nextRebirth=rebirthCmds.GetNextRebirth()
+  local _,zone=zones.GetMaxOwnedZone()
+  if nextRebirth and zone and zone.ZoneNumber>=nextRebirth.ZoneNumberRequired then
+   haltQuest()
+   progress.rebirthPending={target=nextRebirth.RebirthNumber,untilAt=now+20}
+   progress.nextRebirth=now+5
+   local ok,accepted,message=pcall(rebirthCmds.Rebirth,nextRebirth._id)
+   if ok and accepted==false then
+    progress.rebirthPending=nil;progress.nextRebirth=now+10
+    progress.status=tostring(message or "Rebirth rejected")
+   end
+   return
+  end
+ end
+ if progress.potionPending then
+  local pending=progress.potionPending
+  if masteryCmds.GetLevel(pending.target)>=99 or ultraCount()<pending.before then
+   progress.potionPending=nil;progress.potionDone=true;progress.status="Ultra Mastery applied: "..pending.target
+  elseif now>=pending.untilAt then
+   progress.potionPending=nil;progress.potionBlocked=true;progress.status="Potion unconfirmed; check inventory"
+  end
+  return
+ end
+ if masteryChoice=="" or progress.potionDone or progress.potionBlocked or (data.Rebirths or 0)<9
+  or now<(progress.nextPotion or 0) then return end
+ if masteryCmds.GetLevel(masteryChoice)>=99 then progress.status="Selected mastery is already 99";return end
+ local count=ultraCount()
+ if count<1 then progress.status="Waiting for Ultra Mastery potion";return end
+ local target=masteryChoice
+ progress.status="Applying Ultra Mastery: "..target
+ progress.potionPending={target=target,before=count,untilAt=now+20}
+ progress.nextPotion=now+10
+ local ok,accepted,message=pcall(xpPotions.Consume,dir.XPPotions["Ultra Mastery"],1,target)
+ if ok and accepted==false then
+  progress.potionPending=nil;progress.nextPotion=now+15
+  progress.status=tostring(message or "Potion rejected")
+ end
+end
+local function ensureProgression()
+ if progressionJob then return end
+ progressionJob=task.defer(function()
+  while enabledRank or autoRebirth do
+   local ok,problem=pcall(progressionStep)
+   if not ok then warn("[Duy Duy / Progression] "..tostring(problem)) end
+   task.wait(2)
+  end
+  progressionJob=nil
+ end)
+end
+features.AutoRebirth={duy=function(on)
+ autoRebirth=on==true
+ if autoRebirth then ensureProgression() end
+end}
+features.RankMastery99={}
+function features.RankMastery99.getOptions()
+ local options={"Choose mastery..."}
+ for id in pairs(dir.Mastery) do options[#options+1]=id end
+ table.sort(options,function(a,b)if a==b then return false elseif a=="Choose mastery..." then return true elseif b=="Choose mastery..."then return false else return a<b end end)
+ return options
+end
+function features.RankMastery99.setSelection(value)
+ if value=="Choose mastery..." or value=="" then masteryChoice="";if not progress.potionPending then progress.status=nil end;return end
+ assert(type(value)=="string" and dir.Mastery[value],"Unknown mastery: "..tostring(value))
+ if progress.choice~=value and not progress.potionPending then progress.potionDone=false;progress.status=nil end
+ progress.choice=value
+ masteryChoice=value
+ if enabledRank or autoRebirth then ensureProgression() end
+end
 features.AutoRank={duy=function(on,shared)
  enabledRank=false
  if modeJob then pcall(task.cancel,modeJob);modeJob=nil end
@@ -787,11 +911,14 @@ features.AutoRank={duy=function(on,shared)
  enabledRank=true
  sharedQuestFeatures=shared
  beginTelemetry()
+ ensureProgression()
  modeJob=task.defer(function()
   local nextLeave=0
   while enabledRank do
    local ok,problem=pcall(function()
-    if instancing.GetInstanceID()~=nil then
+    if progress.rebirthPending or variables.IsRebirthing then
+     haltQuest()
+    elseif instancing.GetInstanceID()~=nil then
      haltQuest()
      if os.clock()>=nextLeave then nextLeave=os.clock()+5;instancing.Leave() end
     elseif not startedQuest then
@@ -807,6 +934,8 @@ features.AutoRank={duy=function(on,shared)
 end}
 function features.IsEnabled()return enabledRank end
 function features.Stop()
+ autoRebirth=false
+ if progressionJob then pcall(task.cancel,progressionJob);progressionJob=nil end
  features.AutoRank.duy(false,sharedQuestFeatures)
  rankController.Stop()
  features.RankAutoClaimReward.duy(false)
