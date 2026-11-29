@@ -194,6 +194,17 @@ local function statsDependencies()
         leaderboard=require(lib.Client.LeaderboardCmds),
         storeDecor=require(lib.Util.MysteryStoreDecor),
     }
+    -- Tùy phiên bản game: chỉ dùng getter khi module/API thực sự tồn tại.
+    for _,name in ipairs({"BoostsCmds","BoostCmds"}) do
+        local module=lib.Client:FindFirstChild(name)
+        if module and module:IsA("ModuleScript") then
+            local ok,commands=pcall(require,module)
+            if ok and type(commands)=="table" and type(commands.GetTimeLeft)=="function" then
+                statsApi.boostTimeLeft=commands.GetTimeLeft
+                break
+            end
+        end
+    end
     return statsApi
 end
 local function validNumber(value)
@@ -329,8 +340,37 @@ local function eventRate(key,value,now,scope)
     if elapsed<3600 then return nil end
     return (value-baseline.value)*3600/elapsed
 end
+-- [ST-BOOSTS] ID hiệu lực đã xác minh; không dùng số lượng consumable làm timer.
+local function readBoostTimers(api,data)
+    local snapshot=data and data.Boosts
+    local result={}
+    for _,family in ipairs({"CustomerRarity","BoxDrops"}) do
+        local tiers={}
+        for tier=1,2 do
+            local id="MysteryStore"..family..tier
+            local seconds
+            if api.boostTimeLeft then
+                local ok,value=pcall(api.boostTimeLeft,id)
+                if ok and validNumber(value) then seconds=math.max(0,value) end
+            end
+            local entry=type(snapshot)=="table" and snapshot[id]
+            -- Chỉ nhận trường thời gian rõ nghĩa; schema khác để Wait..., không đoán.
+            if seconds==nil and type(entry)=="table" then
+                if validNumber(entry.TimeLeft) then seconds=math.max(0,entry.TimeLeft)
+                elseif validNumber(entry.Remaining) then seconds=math.max(0,entry.Remaining)
+                elseif validNumber(entry.ExpiresAt) then
+                    seconds=math.max(0,entry.ExpiresAt-workspace:GetServerTimeNow())
+                end
+            end
+            tiers[tier]=seconds
+        end
+        result[family]=tiers
+    end
+    return result
+end
 local function readEventInfo(api,data,now)
     local out={}
+    out.boostTimers=readBoostTimers(api,data)
     local plot=api.store.Feature("Base").Plot()
     if plot and not plot:IsDestroyed() then
         local defs=api.upgradeDefs
