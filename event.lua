@@ -194,15 +194,12 @@ local function statsDependencies()
         leaderboard=require(lib.Client.LeaderboardCmds),
         storeDecor=require(lib.Util.MysteryStoreDecor),
     }
-    -- Tùy phiên bản game: chỉ dùng getter khi module/API thực sự tồn tại.
-    for _,name in ipairs({"BoostsCmds","BoostCmds"}) do
-        local module=lib.Client:FindFirstChild(name)
-        if module and module:IsA("ModuleScript") then
-            local ok,commands=pcall(require,module)
-            if ok and type(commands)=="table" and type(commands.GetTimeLeft)=="function" then
-                statsApi.boostTimeLeft=commands.GetTimeLeft
-                break
-            end
+    -- Cùng getter với bảng boost gốc; Save.Boosts[id] là danh sách {remaining,percent}.
+    local module=lib.Client:FindFirstChild("BoostCmds")
+    if module and module:IsA("ModuleScript") then
+        local ok,commands=pcall(require,module)
+        if ok and type(commands)=="table" and type(commands.GetTimer)=="function" then
+            statsApi.boostTimeLeft=commands.GetTimer
         end
     end
     return statsApi
@@ -355,12 +352,19 @@ local function readBoostTimers(api,data)
                 if ok and validNumber(value) then seconds=math.max(0,value) end
             end
             local entry=type(snapshot)=="table" and snapshot[id]
-            -- Chỉ nhận trường thời gian rõ nghĩa; schema khác để Wait..., không đoán.
-            if seconds==nil and type(entry)=="table" then
-                if validNumber(entry.TimeLeft) then seconds=math.max(0,entry.TimeLeft)
-                elseif validNumber(entry.Remaining) then seconds=math.max(0,entry.Remaining)
-                elseif validNumber(entry.ExpiresAt) then
-                    seconds=math.max(0,entry.ExpiresAt-workspace:GetServerTimeNow())
+            -- Dự phòng đọc đúng schema native; lấy remaining lớn nhất như GetTimer.
+            if seconds==nil and type(snapshot)=="table" then
+                if entry==nil then
+                    seconds=0
+                elseif type(entry)=="table" then
+                    local maximum,known=0,next(entry)==nil
+                    for _,stack in pairs(entry) do
+                        if type(stack)=="table" and validNumber(stack.remaining) then
+                            maximum=math.max(maximum,stack.remaining)
+                            known=true
+                        end
+                    end
+                    if known then seconds=math.max(0,maximum) end
                 end
             end
             tiers[tier]=seconds
