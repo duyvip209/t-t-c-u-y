@@ -233,6 +233,7 @@ gui.DisplayOrder = 1500
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 local controller = {gui=gui,registry=registry,configPath=configPath,stopped=false}
 local settings
+local rankFeatures
 
 local function cancelSave()
     if saveJob then pcall(task.cancel,saveJob); saveJob=nil end
@@ -265,6 +266,7 @@ local function stop()
     controller.stopped = true
     registry.ready = false
     if statsJob then pcall(task.cancel,statsJob); statsJob=nil end
+    if rankFeatures then pcall(rankFeatures.Stop) end
     if settings then pcall(settings.Stop) end
     local ok = pcall(features.Stop)
     if not ok then warn("[Duy Duy] Feature cleanup failed.") end
@@ -669,6 +671,7 @@ local function renderInfo1(data)
     setText(left[3],"Egg slots: "..formatNumber(data.eggSlots))
     local seconds=math.floor(data.elapsed or 0)
     setText(left[4],("Uptime: %02d:%02d:%02d"):format(math.floor(seconds/3600),math.floor(seconds/60)%60,seconds%60))
+    if rankFeatures and rankFeatures.IsEnabled() then return end
     setText(right[1],"Event coins: "..formatNumber(data.coins)..growthText(data.coinRate))
     setText(right[2],"Level: "..tostring(data.level or "X"))
     setText(right[8],"Upd: "..tostring(data.upgradeText or "X"))
@@ -687,12 +690,44 @@ local function boostTimerText(tiers)
     end
     return table.concat(parts," | ")
 end
+local function renderRankInfo(data)
+ local rows=informationLabels[2]
+ rows[1].TextSize=30
+ rows[8].TextSize=20
+ rows[9].TextColor3=Color3.fromRGB(35,125,235)
+ rows[10].Visible=false
+ if not data then
+  for index=1,9 do setText(rows[index],"Wait...") end
+  return
+ end
+ setText(rows[1],"Rank "..tostring(data.rank))
+ setText(rows[2],"Stars: "..formatNumber(data.current).." / "..formatNumber(data.required)
+  ..(data.remaining and " ("..formatNumber(data.remaining).." left)" or ""))
+ for stars=1,4 do
+  local quest=data.quests[stars]
+  setText(rows[stars+2],quest and (tostring(stars).."★ "..quest.title.." · "..formatNumber(quest.current).." / "..formatNumber(quest.target)) or (tostring(stars).."★ —"))
+ end
+ setText(rows[7],"Stars earned: "..formatNumber(data.totalStars))
+ setText(rows[8],"Stars / 5 min: "..(data.starsPer5 and formatNumber(data.starsPer5) or "Wait..."))
+ local eta="Wait..."
+ if data.eta then
+  local n=math.max(0,math.ceil(data.eta))
+  eta=string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
+ end
+ setText(rows[9],data.maxRank and "Max rank" or ("ETA Rank "..tostring(data.targetRank)..": "..eta))
+end
 local function renderInfo2(data)
     local left,right=informationLabels[1],informationLabels[2]
     for index,kind in ipairs({"Huge","Titanic","Gargantuan"}) do
         setText(left[index+4],kind..": "..string.format("%.0f",data.counts[kind] or 0)..growthText(data.rates[kind]))
     end
     setText(left[8],"Eggs/h: "..(data.eggRate~=nil and formatNumber(data.eggRate) or "Wait..."))
+    if rankFeatures and rankFeatures.IsEnabled() then
+        renderRankInfo(rankFeatures.RankStatistics.Read())
+        return
+    end
+    right[1].TextSize=20;right[8].TextSize=15
+    right[9].TextColor3=Color3.fromRGB(69,70,76);right[10].Visible=true
     local count=data.boothCount~=nil and tostring(data.boothCount) or "—"
     local capacity=data.boothCapacity~=nil and tostring(data.boothCapacity) or "?"
     setText(right[3],"Booth boxes: "..count.." / "..capacity)
@@ -829,7 +864,19 @@ local function createToggle(id,caption)
         controlLabel.Text = value and "ON" or "Off"
         gradientFrom(value and greenTemplate or redTemplate,controlButton)
     end
-    registry:Register(id,"toggle",control,function(on) feature.duy(on,features) end,
+    registry:Register(id,"toggle",control,function(on)
+        if id=="AutoRank" then
+            if on then
+                for _,entry in ipairs(registry:List()) do
+                    if entry.id:match("^EventStore") and entry.type=="toggle" and registry:Get(entry.id) then registry:Set(entry.id,false) end
+                end
+            end
+            settings.SetRankMode(on)
+        elseif on and id:match("^EventStore") and rankFeatures and rankFeatures.IsEnabled() then
+            registry:Set("AutoRank",false)
+        end
+        feature.duy(on,features)
+    end,
         {name=caption,tab="Functions"})
     registered[#registered+1] = id
     connections[#connections+1] = controlButton.Activated:Connect(function()
@@ -871,6 +918,12 @@ local function finish()
                 end
             end
         end
+        -- Hợp nhất chế độ trước khi bật worker: không thoáng vào event khi mở Auto Rank.
+        if merged.AutoRank==true then
+            for _,entry in ipairs(registry:List()) do
+                if entry.id:match("^EventStore") and entry.type=="toggle" then merged[entry.id]=false end
+            end
+        end
         registry:Apply(merged)
         local actions={}
         for _,action in ipairs(launchConfig.actions or {}) do
@@ -906,12 +959,24 @@ settings=settingChunk()
 assert(type(settings)=="table" and type(settings.Configure)=="function"
  and type(settings.Stop)=="function" and type(settings.Defaults)=="table",
  "setting.lua must return Configure, Stop and Defaults")
+assert(type(settings.SetRankMode)=="function","Update setting.lua: Auto Rank mode support is required")
 local background=settings.Configure(launchConfig,gui)
+for id,feature in pairs(background) do features[id]=feature end
 for id in pairs(settings.Defaults) do
  features[id]=assert(background[id],"Missing background feature: "..id)
  registerBackground(id,features[id])
 end
 features.EventStoreSettings.configure(launchConfig.eventStore)
+-- RANK MODULE: cùng repo, không tải file từ tài khoản khác.
+local rankSource=normalizeModuleSource(state and state.rankSource or game:HttpGet(RAW_BASE.."rank.lua"))
+assert(type(rankSource)=="string" and rankSource:find("%S") and not rankSource:match("^404") and not rankSource:match("^<"),
+ "Cannot load rank.lua; upload rank1.lua as rank.lua in this repository")
+local rankChunk,rankProblem=loadstring(rankSource,"@duyvip209/rank.lua")
+assert(rankChunk,rankProblem)
+rankFeatures=rankChunk(scriptStartedAt)
+assert(type(rankFeatures)=="table" and type(rankFeatures.Stop)=="function" and rankFeatures.AutoRank and rankFeatures.RankStatistics,"Invalid rank.lua module")
+rankFeatures.RankStatistics.Configure(launchConfig.rankTarget)
+features.AutoRank=rankFeatures.AutoRank
 -- EVENT STORE
 createToggle("EventStoreFastFarm","Event Fast Farm")
 createToggle("EventStoreAutoRegister","Auto Upgrade Register")
@@ -924,6 +989,9 @@ createToggle("EventStoreAutoMerchant","Auto Buy Decor")
 createToggle("EventStoreAutoCombine","Auto Combine Boxes")
 createToggle("EventStoreOptimize","Optimize Event")
 
+
+-- RANK: đặt cuối để Auto Rank được ưu tiên nếu launcher bật cả event và rank.
+createToggle("AutoRank","Auto Rank")
 
 -- Hoàn tất: đọc config đã lưu, áp launcher, hiện giao diện và tự lưu.
 return finish()
