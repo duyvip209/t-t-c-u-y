@@ -1,5 +1,4 @@
 
--- DUY_DUY_SETTINGS_V1
 -- Chức năng nền độc lập; không tải mã từ tài khoản khác.
 local moduleFactories={}
 
