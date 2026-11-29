@@ -236,6 +236,7 @@ gui.ScreenInsets = Enum.ScreenInsets.None
 gui.DisplayOrder = 1500
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 local controller = {gui=gui,registry=registry,configPath=configPath,stopped=false}
+controller.boostReaderVersion="boost-ui-3"
 local settings
 
 local function cancelSave()
@@ -692,6 +693,13 @@ local function boostTimerText(tiers)
     end
     return "Off"
 end
+local function renderBoostInfo(data)
+    local right=informationLabels[2]
+    local timers=data.boostTimers or {}
+    setText(right[9],"Customer boost: "..boostTimerText(timers.CustomerRarity))
+    setText(right[10],"Box boost: "..boostTimerText(timers.BoxDrops))
+    controller.boostDiagnostics=data.diagnostics
+end
 local function renderInfo2(data)
     local left,right=informationLabels[1],informationLabels[2]
     for index,kind in ipairs({"Huge","Titanic","Gargantuan"}) do
@@ -706,9 +714,8 @@ local function renderInfo2(data)
     setText(right[6],"Clan points: "..(data.clanPoints~=nil and formatNumber(data.clanPoints) or "—")..growthText(data.clanRate))
     local rank=data.rank and (data.rank>0 and "#"..tostring(data.rank) or "Unranked") or "Wait..."
     setText(right[7],"Rank: "..rank..growthText(data.rankRate and -data.rankRate))
-    local timers=data.boostTimers or {}
-    setText(right[9],"Customer boost: "..boostTimerText(timers.CustomerRarity))
-    setText(right[10],"Box boost: "..boostTimerText(timers.BoxDrops))
+    -- Tương thích event.lua cũ; bản mới cập nhật timer bằng lượt đọc riêng.
+    if not features.Statistics.ReadBoostInfo then renderBoostInfo(data) end
 end
 -- [UI-STATS-PETS] — thẻ theo key, chỉ sửa/chèn/xóa phần đã đổi.
 local cards={}
@@ -804,6 +811,9 @@ local function startStatistics()
     statsJob=task.defer(function()
         while not controller.stopped do
             if gui.Enabled then
+                if type(statistics.ReadBoostInfo)=="function" then
+                    update("Boosts",statistics.ReadBoostInfo,renderBoostInfo)
+                end
                 update("Info1",statistics.ReadInfo1,renderInfo1)
                 update("Info2",statistics.ReadInfo2,renderInfo2)
                 update("Inventory",statistics.ReadInventory,renderInventory)
