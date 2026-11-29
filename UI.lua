@@ -286,16 +286,71 @@ connections[#connections+1] = gui.Destroying:Connect(stop)
 -- [UI-05] NATIVE TEMPLATES — chờ giao diện game tải xong, lỗi có cleanup
 local function buildUI()
 local pg = player:WaitForChild("PlayerGui")
-local function nativeFrame(id)
-    local screen = assert(pg:WaitForChild(id,15),id.." template is unavailable")
-    return assert(screen:WaitForChild("Frame",15),id.." frame is unavailable")
+-- Ưu tiên mẫu game, nhưng không phụ thuộc GUI game còn tồn tại/đã tải.
+local templateStorage=Instance.new("Folder")
+templateStorage.Name="StyleTemplates"
+templateStorage.Parent=gui
+local fallbackPanel=Instance.new("Frame")
+fallbackPanel.Visible=false
+fallbackPanel.BackgroundColor3=Color3.fromRGB(255,255,255)
+fallbackPanel.Parent=templateStorage
+local corner=Instance.new("UICorner")
+corner.CornerRadius=UDim.new(0,14)
+corner.Parent=fallbackPanel
+local stroke=Instance.new("UIStroke")
+stroke.Color=Color3.fromRGB(48,49,55)
+stroke.Thickness=3
+stroke.Parent=fallbackPanel
+local fallbackTitle=Instance.new("TextLabel")
+fallbackTitle.Name="Title"
+fallbackTitle.BackgroundTransparency=1
+fallbackTitle.Font=Enum.Font.FredokaOne
+fallbackTitle.TextColor3=Color3.new(1,1,1)
+fallbackTitle.TextScaled=true
+fallbackTitle.Parent=fallbackPanel
+stroke:Clone().Parent=fallbackTitle
+local function fallbackButton(top,bottom)
+ local b=Instance.new("ImageButton")
+ b.Visible=false
+ b.BackgroundColor3=Color3.new(1,1,1)
+ b.Image=""
+ b.Parent=templateStorage
+ local g=Instance.new("UIGradient")
+ g.Color=ColorSequence.new(top,bottom)
+ g.Rotation=90
+ g.Parent=b
+ corner:Clone().Parent=b
+ stroke:Clone().Parent=b
+ local label=fallbackTitle:Clone()
+ label.Name="TextLabel"
+ label.Size=UDim2.fromScale(1,1)
+ label.Parent=b
+ return b
 end
-local panelTemplate = nativeFrame("HatchSettings")
-local message = assert(nativeFrame("Message"):WaitForChild("Contents",15),"Message contents are unavailable")
-local titleTemplate = panelTemplate.Title
-local redTemplate, greenTemplate = message.No,message.Yes
-local inventoryTemplate = nativeFrame("Inventory")
-local dividerTemplate = inventoryTemplate.Main.Pets.Title:FindFirstChild("div")
+local fallbackRed=fallbackButton(Color3.fromRGB(255,86,106),Color3.fromRGB(224,25,64))
+local fallbackGreen=fallbackButton(Color3.fromRGB(163,255,45),Color3.fromRGB(52,189,0))
+local function nativePath(...)
+ if state and state.nativeTemplates==false then return nil end
+ local node=pg
+ for _,part in ipairs({...}) do node=node and node:FindFirstChild(part) end
+ return node
+end
+local panelTemplate=nativePath("HatchSettings","Frame")
+if not panelTemplate or not panelTemplate:IsA("GuiObject") then panelTemplate=fallbackPanel end
+local titleTemplate=panelTemplate:FindFirstChild("Title")
+if not titleTemplate or not titleTemplate:IsA("TextLabel") then titleTemplate=fallbackTitle end
+local function buttonTemplate(id,fallback)
+ local found=nativePath("Message","Frame","Contents",id)
+ if found and found:IsA("ImageButton") then
+  local label=found:FindFirstChild("TextLabel")
+  if label and label:IsA("TextLabel") then return found end
+ end
+ return fallback
+end
+local redTemplate=buttonTemplate("No",fallbackRed)
+local greenTemplate=buttonTemplate("Yes",fallbackGreen)
+local dividerTemplate=nativePath("Inventory","Frame","Main","Pets","Title","div")
+if dividerTemplate and not dividerTemplate:IsA("GuiObject") then dividerTemplate=nil end
 
 -- 3. STYLE / KHUNG NATIVE — giữ bố cục đã chốt.
 -- [UI-06] STYLE HELPERS — clone hình thức, font, viền, gradient, header, button
@@ -347,6 +402,7 @@ local function text(parent, value, x, y, w, h, dark)
     label.Size = UDim2.fromOffset(w,h)
     label.Text = value
     label.TextScaled = true
+    label.Visible = true
     label.BackgroundTransparency = 1
     label.ZIndex = 5
     if dark then
@@ -405,7 +461,7 @@ end
 local function button(parent, source, name, caption, x, y, w, h)
     local copy = visualClone(source)
     for _, child in ipairs(copy:GetChildren()) do
-        if not child:IsA("UIGradient") and child.Name ~= "TextLabel" then child:Destroy() end
+        if not child:IsA("UIGradient") and not child:IsA("UICorner") and not child:IsA("UIStroke") and child.Name ~= "TextLabel" then child:Destroy() end
     end
     copy.Name = name
     copy.AnchorPoint = Vector2.zero
@@ -455,10 +511,10 @@ connections[#connections+1] = surface:GetPropertyChangedSignal("AbsoluteSize"):C
 local badge = group(panel,"Brand",8,-31,350,64)
 badge.ZIndex = 20
 local lib = assert(game:GetService("ReplicatedStorage"):WaitForChild("Library",15),"Game Library is unavailable")
-local cat = assert(require(lib.Directory.Pets).Cat,"Không tìm được ảnh Cat")
+local cat = require(lib.Directory.Pets).Cat
 local logo = Instance.new("ImageLabel")
 logo.Name = "PetLogo"
-logo.Image = cat.thumbnail
+logo.Image = cat and cat.thumbnail or ""
 logo.BackgroundTransparency = 1
 logo.AnchorPoint = Vector2.zero
 logo.Position = UDim2.fromOffset(-17,-13)
