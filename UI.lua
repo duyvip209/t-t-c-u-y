@@ -550,7 +550,7 @@ scroll.Parent = panel
 -- [UI-10] INFORMATION — chỉ dựng nhãn; dữ liệu/tính toán nằm ở ST-INFO1/2.
 local informationLabels={}
 local informationBoxes={}
-local rowCounts={8,8}
+local rowCounts={8,10}
 for index=1,2 do
     local box = group(scroll,"Information"..index,(index-1)*352,0,336,0)
     box.AutomaticSize=Enum.AutomaticSize.Y
@@ -674,6 +674,19 @@ local function renderInfo1(data)
     setText(right[8],"Upd: "..tostring(data.upgradeText or "X"))
 end
 -- [UI-STATS-INFO2] — pet/rate trái; booth/decor/points/rank phải.
+local function boostTimerText(tiers)
+    local parts={}
+    for tier=1,2 do
+        local seconds=tiers and tiers[tier]
+        local timer="Wait..."
+        if type(seconds)=="number" and seconds==seconds and seconds>=0 and seconds<math.huge then
+            local n=math.floor(seconds)
+            timer=n==0 and "Off" or string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
+        end
+        parts[tier]=tostring(tier)..": "..timer
+    end
+    return table.concat(parts," | ")
+end
 local function renderInfo2(data)
     local left,right=informationLabels[1],informationLabels[2]
     for index,kind in ipairs({"Huge","Titanic","Gargantuan"}) do
@@ -688,6 +701,9 @@ local function renderInfo2(data)
     setText(right[6],"Clan points: "..(data.clanPoints~=nil and formatNumber(data.clanPoints) or "—")..growthText(data.clanRate))
     local rank=data.rank and (data.rank>0 and "#"..tostring(data.rank) or "Unranked") or "Wait..."
     setText(right[7],"Rank: "..rank..growthText(data.rankRate and -data.rankRate))
+    local timers=data.boostTimers or {}
+    setText(right[9],"Customer boost: "..boostTimerText(timers.CustomerRarity))
+    setText(right[10],"Box boost: "..boostTimerText(timers.BoxDrops))
 end
 -- [UI-STATS-PETS] — thẻ theo key, chỉ sửa/chèn/xóa phần đã đổi.
 local cards={}
