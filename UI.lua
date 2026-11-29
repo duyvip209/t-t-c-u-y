@@ -825,11 +825,15 @@ end
 -- BACKGROUND: không có nút; tải độc lập từ repo này.
 local settingSource=state and state.settingSource or game:HttpGet(RAW_BASE.."setting.lua")
 settingSource=normalizeModuleSource(settingSource)
-assert(type(settingSource)=="string" and settingSource:find("-- DUY_DUY_SETTINGS_V1",1,true)==1,
- "setting.lua must start with -- DUY_DUY_SETTINGS_V1; upload the current settings module")
+assert(type(settingSource)=="string" and settingSource:find("%S"),"setting.lua is empty")
+assert(not settingSource:match("^404") and not settingSource:match("^<"),
+ "Cannot download setting.lua: GitHub returned an error page")
 local settingChunk,settingProblem=loadstring(settingSource,"@duyvip209/setting.lua")
 assert(settingChunk,settingProblem)
 settings=settingChunk()
+assert(type(settings)=="table" and type(settings.Configure)=="function"
+ and type(settings.Stop)=="function" and type(settings.Defaults)=="table",
+ "setting.lua must return Configure, Stop and Defaults")
 local background=settings.Configure(launchConfig,gui)
 for id in pairs(settings.Defaults) do
  features[id]=assert(background[id],"Missing background feature: "..id)
