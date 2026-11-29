@@ -194,14 +194,6 @@ local function statsDependencies()
         leaderboard=require(lib.Client.LeaderboardCmds),
         storeDecor=require(lib.Util.MysteryStoreDecor),
     }
-    -- Cùng getter với bảng boost gốc; Save.Boosts[id] là danh sách {remaining,percent}.
-    local module=lib.Client:FindFirstChild("BoostCmds")
-    if module and module:IsA("ModuleScript") then
-        local ok,commands=pcall(require,module)
-        if ok and type(commands)=="table" and type(commands.GetTimer)=="function" then
-            statsApi.boostTimeLeft=commands.GetTimer
-        end
-    end
     return statsApi
 end
 local function validNumber(value)
@@ -374,9 +366,41 @@ local function readBoostTimers(api,data)
     end
     return result
 end
+-- Timer chạy độc lập với scan pet/leaderboard; thiếu module lúc đầu vẫn thử lại.
+local boostApi,boostRetryAt
+function stats.ReadBoostInfo()
+    local lib=game:GetService("ReplicatedStorage"):FindFirstChild("Library")
+    local client=lib and lib:FindFirstChild("Client")
+    boostApi=boostApi or {}
+    if client and (not boostApi.save or not boostApi.boostTimeLeft)
+        and (not boostRetryAt or clock()>=boostRetryAt) then
+        boostRetryAt=clock()+10
+        for _,name in ipairs({"Save","BoostCmds"}) do
+            local module=client:FindFirstChild(name)
+            if module and module:IsA("ModuleScript") then
+                local ok,commands=pcall(require,module)
+                if ok and type(commands)=="table" then
+                    if name=="Save" and type(commands.Get)=="function" then boostApi.save=commands end
+                    if name=="BoostCmds" and type(commands.GetTimer)=="function" then
+                        boostApi.boostTimeLeft=commands.GetTimer
+                    end
+                end
+            end
+        end
+    end
+    local ok,data=false,nil
+    if boostApi.save then ok,data=pcall(boostApi.save.Get) end
+    if not ok then data=nil end
+    local timers=readBoostTimers(boostApi,data)
+    local diagnostics={version="boost-timer-3",getter=boostApi.boostTimeLeft~=nil,
+        saveReady=type(data)=="table",snapshotReady=type(data)=="table" and type(data.Boosts)=="table",
+        unknown=timers.CustomerRarity[2]==nil or timers.BoxDrops[2]==nil}
+    return {boostTimers=timers,diagnostics=diagnostics}
+end
 local function readEventInfo(api,data,now)
     local out={}
-    out.boostTimers=readBoostTimers(api,data)
+    -- Giữ contract cho UI cũ; UI mới đọc timer riêng trước các phần stats khác.
+    out.boostTimers=readBoostTimers(boostApi or {},data)
     local plot=api.store.Feature("Base").Plot()
     if plot and not plot:IsDestroyed() then
         local defs=api.upgradeDefs
