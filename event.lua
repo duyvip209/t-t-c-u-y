@@ -187,6 +187,12 @@ local function statsDependencies()
         eggs=require(lib.Client.EggCmds), zones=require(lib.Directory.Zones),
         directory=require(lib.Directory.Pets), items=require(lib.Items),
         calc=require(lib.Balancing.CalcPetPower), constants=require(lib.Balancing.Constants),
+        store=require(lib.Client.MysteryStoreCmds),
+        upgradeDefs=require(lib.Types.MysteryStore.Upgrades),
+        upgrades=require(lib.Client.EventUpgradeCmds),
+        storeButtons=require(lib.Util.MysteryStoreButtons),
+        leaderboard=require(lib.Client.LeaderboardCmds),
+        storeDecor=require(lib.Util.MysteryStoreDecor),
     }
     return statsApi
 end
@@ -276,26 +282,33 @@ end
 -- [ST-PETS] END
 
 -- ============================================================================
--- [ST-INFO1] BEGIN — coin/diamond, zone đang đứng, slot và uptime.
+-- [ST-INFO1] BEGIN — coin/diamond, cấp nhà, cấp nâng cấp, slot và uptime.
+local function readStoreProgress(api)
+    local plot=api.store.Feature("Base").Plot()
+    if not plot or plot:IsDestroyed() then return "X","X" end
+    local level=api.storeButtons.Level(plot:Save("Level"))
+    local tiers={}
+    for _,track in ipairs(api.upgradeDefs.TRACKS) do
+        local current=api.upgrades.GetTier(api.upgradeDefs.Id(track)) or 0
+        local maximum=api.upgradeDefs.MaxTier(track)
+        local label=api.upgradeDefs.ROWS[track].Name
+        local value=maximum>0 and current>=maximum and "Max" or tostring(current)
+        tiers[#tiers+1]=label..": "..value
+    end
+    return level,table.concat(tiers," | ")
+end
 function stats.ReadInfo1()
     local api=statsDependencies()
     local data=api.save.Get()
     if not data then return nil end
     local now=clock()
     local coins,diamonds=api.currency.Get("Coins"),api.currency.Get("Diamonds")
-    local zone="X"
-    if api.map.IsInDottedBox() then
-        local id=api.map.GetCurrentZone()
-        if id then
-            local d=api.zones[id]
-            zone=d and tostring(d.ZoneNumber).." - "..tostring(d.ZoneName or id) or tostring(id)
-        end
-    end
+    local level,upgradeText=readStoreProgress(api)
     local equipped=api.pets.GetEquipped()
     local petCount=0
     if type(equipped)=="table" then for _ in pairs(equipped) do petCount+=1 end end
     return {coins=coins,diamonds=diamonds,coinRate=rate(coins,"Coins",now),
-        diamondRate=rate(diamonds,"Diamonds",now),zone=zone,
+        diamondRate=rate(diamonds,"Diamonds",now),level=level,upgradeText=upgradeText,
         petSlots=api.pets.GetMaxEquipped(),equipped=petCount,eggSlots=api.eggs.GetMaxHatch(),
         elapsed=math.max(0,now-startedAt)}
 end
@@ -304,10 +317,56 @@ end
 -- ============================================================================
 -- [ST-INFO2] BEGIN — tổng pet hiếm và tốc độ trứng thực tế, không đếm lượt animation.
 local eggBase,eggBaseAt,lastEggCount
+-- Chỉ đọc cache leaderboard/save/plot; không request mạng từ bảng stats.
+local eventBaselines={}
+local function eventRate(key,value,now,scope)
+    if not validNumber(value) then return nil end
+    local baseline=eventBaselines[key]
+    if not baseline or baseline.scope~=scope then
+        baseline={value=value,at=now,scope=scope};eventBaselines[key]=baseline
+    end
+    local elapsed=now-baseline.at
+    if elapsed<3600 then return nil end
+    return (value-baseline.value)*3600/elapsed
+end
+local function readEventInfo(api,data,now)
+    local out={}
+    local plot=api.store.Feature("Base").Plot()
+    if plot and not plot:IsDestroyed() then
+        out.boothCount=0
+        for _,entry in pairs(plot:Save("Booth") or {}) do
+            if type(entry)=="table" and entry.Id then out.boothCount+=1 end
+        end
+        out.decorPercent=0
+        for _,id in pairs(plot:Save("Plinths") or {}) do
+            if type(id)=="string" then out.decorPercent+=api.storeDecor.Value(id) or 0 end
+        end
+    end
+    local board=api.leaderboard.Get("MysteryStoreSales")
+    local personal=board and board.LocalPlayer
+    local own=data and data.InstanceVars and data.InstanceVars.MysteryStore
+    local score=personal and personal.Score
+    out.points=validNumber(score) and score or own and own.SalePoints
+    out.pointRate=eventRate("points",out.points,now,"MysteryStoreSales")
+    local rank=personal and personal.GlobalRank
+    if validNumber(rank) and rank>=0 and rank==math.floor(rank) then
+        out.rank=rank
+        if rank>0 then out.rankRate=eventRate("rank",rank,now,"MysteryStoreSales") end
+    end
+    local clan=own and own.ClanBoxPoints
+    if type(clan)=="table" and type(clan.Earned)=="table" then
+        local total=0
+        for _,value in pairs(clan.Earned) do if validNumber(value) then total+=value end end
+        out.clanPoints=total
+        out.clanRate=eventRate("clan",total,now,clan.Battle)
+    end
+    return out
+end
 function stats.ReadInfo2()
     local inventory=stats.ReadInventory()
     if not inventory then return nil end
-    local data=statsDependencies().save.Get()
+    local api=statsDependencies()
+    local data=api.save.Get()
     local now=clock()
     local hatched=data and data.EggsHatched
     if validNumber(hatched) then
@@ -323,7 +382,8 @@ function stats.ReadInfo2()
     if validNumber(hatched) and eggBaseAt and now-eggBaseAt>=3600 then
         eggRate=(hatched-eggBase)*3600/(now-eggBaseAt)
     end
-    local out={counts=inventory.counts,eggRate=eggRate,rates={}}
+    local out=readEventInfo(api,data,now)
+    out.counts=inventory.counts;out.eggRate=eggRate;out.rates={}
     for kind,value in pairs(inventory.counts) do
         local growth=rate(value,kind,now)
         if growth and growth>0 then out.rates[kind]=growth end
