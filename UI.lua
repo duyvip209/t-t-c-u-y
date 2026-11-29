@@ -302,7 +302,8 @@ local dividerTemplate = inventoryTemplate.Main.Pets.Title:FindFirstChild("div")
 local surface = Instance.new("Frame")
 surface.Name = "Viewport"
 surface.Size = UDim2.fromScale(1,1)
-surface.BackgroundTransparency = 1
+surface.BackgroundTransparency = 0
+surface.BackgroundColor3 = Color3.new(1,1,1)
 surface.Parent = gui
 
 -- Chỉ sao chép các lớp hình thức, không mang mã game hay hành động gốc theo.
@@ -493,7 +494,7 @@ scroll.Parent = panel
 -- [UI-10] INFORMATION — chỉ dựng nhãn; dữ liệu/tính toán nằm ở ST-INFO1/2.
 local informationLabels={}
 local informationBoxes={}
-local rowCounts={7,9}
+local rowCounts={8,8}
 for index=1,2 do
     local box = group(scroll,"Information"..index,(index-1)*352,0,336,0)
     box.AutomaticSize=Enum.AutomaticSize.Y
@@ -513,7 +514,7 @@ for index=1,2 do
         label.AutomaticSize=Enum.AutomaticSize.Y
         label.TextScaled=false
         label.TextSize=20
-        if index==1 and row==7 then label.TextSize=15 end
+        if index==2 and row==8 then label.TextSize=15 end
         label.TextWrapped=true
         label.RichText=true
         label.TextXAlignment=Enum.TextXAlignment.Left
@@ -604,34 +605,33 @@ end
 local function setText(label,value)
     if label.Text~=value then label.Text=value end
 end
--- [UI-STATS-INFO1] — bảy dòng của bảng bên trái; Upd theo thứ tự TRACKS game.
+-- [UI-STATS-INFO1] — trái: thông tin chung; phải: event.
 local function renderInfo1(data)
-    local rows=informationLabels[1]
-    setText(rows[1],"Coins: "..formatNumber(data.coins)..growthText(data.coinRate))
-    setText(rows[2],"Diamonds: "..formatNumber(data.diamonds)..growthText(data.diamondRate))
-    setText(rows[3],"Level: "..tostring(data.level or "X"))
-    setText(rows[4],"Pet slots: "..formatNumber(data.equipped).." / "..formatNumber(data.petSlots))
-    setText(rows[5],"Egg slots: "..formatNumber(data.eggSlots))
+    local left,right=informationLabels[1],informationLabels[2]
+    setText(left[1],"Diamonds: "..formatNumber(data.diamonds)..growthText(data.diamondRate))
+    setText(left[2],"Pet slots: "..formatNumber(data.equipped).." / "..formatNumber(data.petSlots))
+    setText(left[3],"Egg slots: "..formatNumber(data.eggSlots))
     local seconds=math.floor(data.elapsed or 0)
-    setText(rows[6],("Uptime: %02d:%02d:%02d"):format(math.floor(seconds/3600),
-        math.floor(seconds/60)%60,seconds%60))
-    setText(rows[7],"Upd: "..tostring(data.upgradeText or "X"))
+    setText(left[4],("Uptime: %02d:%02d:%02d"):format(math.floor(seconds/3600),math.floor(seconds/60)%60,seconds%60))
+    setText(right[1],"Event coins: "..formatNumber(data.coins)..growthText(data.coinRate))
+    setText(right[2],"Level: "..tostring(data.level or "X"))
+    setText(right[8],"Upd: "..tostring(data.upgradeText or "X"))
 end
--- [UI-STATS-INFO2] — chỉ hiện tăng pet dương; tốc độ trứng chờ đủ1h.
+-- [UI-STATS-INFO2] — pet/rate trái; booth/decor/points/rank phải.
 local function renderInfo2(data)
-    local rows=informationLabels[2]
+    local left,right=informationLabels[1],informationLabels[2]
     for index,kind in ipairs({"Huge","Titanic","Gargantuan"}) do
-        setText(rows[index],kind..": "..string.format("%.0f",data.counts[kind] or 0)
-            ..growthText(data.rates[kind]))
+        setText(left[index+4],kind..": "..string.format("%.0f",data.counts[kind] or 0)..growthText(data.rates[kind]))
     end
-    setText(rows[4],"Eggs/h: "..(data.eggRate~=nil and formatNumber(data.eggRate) or "Wait..."))
-    setText(rows[5],"Booth items: "..(data.boothCount~=nil and tostring(data.boothCount) or "—"))
-    setText(rows[6],"Decor: "..(data.decorPercent~=nil and formatNumber(data.decorPercent).."%" or "—"))
-    setText(rows[7],"Points: "..(data.points~=nil and formatNumber(data.points) or "—")..growthText(data.pointRate))
-    setText(rows[8],"Clan points: "..(data.clanPoints~=nil and formatNumber(data.clanPoints) or "—")..growthText(data.clanRate))
+    setText(left[8],"Eggs/h: "..(data.eggRate~=nil and formatNumber(data.eggRate) or "Wait..."))
+    local count=data.boothCount~=nil and tostring(data.boothCount) or "—"
+    local capacity=data.boothCapacity~=nil and tostring(data.boothCapacity) or "?"
+    setText(right[3],"Booth boxes: "..count.." / "..capacity)
+    setText(right[4],"Decor: "..(data.decorPercent~=nil and formatNumber(data.decorPercent).."%" or "—"))
+    setText(right[5],"Points: "..(data.points~=nil and formatNumber(data.points) or "—")..growthText(data.pointRate))
+    setText(right[6],"Clan points: "..(data.clanPoints~=nil and formatNumber(data.clanPoints) or "—")..growthText(data.clanRate))
     local rank=data.rank and (data.rank>0 and "#"..tostring(data.rank) or "Unranked") or "Wait..."
-    -- Hạng số giảm là tiến bộ; đổi dấu để mũi tên lên/xanh có nghĩa lên hạng.
-    setText(rows[9],"Rank: "..rank..growthText(data.rankRate and -data.rankRate))
+    setText(right[7],"Rank: "..rank..growthText(data.rankRate and -data.rankRate))
 end
 -- [UI-STATS-PETS] — thẻ theo key, chỉ sửa/chèn/xóa phần đã đổi.
 local cards={}
@@ -764,12 +764,6 @@ local function createToggle(id,caption)
         registry:Set(id,not control.value)
     end)
 end
-local function createClose()
-    local close = button(panel,panelTemplate.Close,"Close","X",684,-18,48,48)
-    registry:Register("CloseUI","button",{},stop,{name="Close UI",tab="Window"})
-    registered[#registered+1] = "CloseUI"
-    connections[#connections+1] = close.Activated:Connect(function() registry:Press("CloseUI") end)
-end
 -- BACKGROUND SETTINGS: API qua registry, không tạo nút.
 local function registerBackground(id,feature)
  local control={value=false}
@@ -808,7 +802,7 @@ local function finish()
         registry:Apply(merged)
         local actions={}
         for _,action in ipairs(launchConfig.actions or {}) do
-            if type(action)~="table" or (action.set or action.press)~="AutoFarm" then
+            if type(action)~="table" or (action.set or action.press)~="AutoFarm" and (action.set or action.press)~="CloseUI" then
                 actions[#actions+1]=action
             end
         end
@@ -854,8 +848,6 @@ createToggle("EventStoreAutoMerchant","Auto Buy Decor")
 createToggle("EventStoreAutoCombine","Auto Combine Boxes")
 createToggle("EventStoreOptimize","Optimize Event")
 
--- WINDOW
-createClose()
 
 -- Hoàn tất: đọc config đã lưu, áp launcher, hiện giao diện và tự lưu.
 return finish()
