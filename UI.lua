@@ -488,7 +488,7 @@ scroll.Parent = panel
 -- [UI-10] INFORMATION — chỉ dựng nhãn; dữ liệu/tính toán nằm ở ST-INFO1/2.
 local informationLabels={}
 local informationBoxes={}
-local rowCounts={7,4}
+local rowCounts={7,9}
 for index=1,2 do
     local box = group(scroll,"Information"..index,(index-1)*352,0,336,0)
     box.AutomaticSize=Enum.AutomaticSize.Y
@@ -508,6 +508,7 @@ for index=1,2 do
         label.AutomaticSize=Enum.AutomaticSize.Y
         label.TextScaled=false
         label.TextSize=20
+        if index==1 and row==7 then label.TextSize=15 end
         label.TextWrapped=true
         label.RichText=true
         label.TextXAlignment=Enum.TextXAlignment.Left
@@ -619,6 +620,13 @@ local function renderInfo2(data)
             ..growthText(data.rates[kind]))
     end
     setText(rows[4],"Eggs/h: "..(data.eggRate~=nil and formatNumber(data.eggRate) or "Wait..."))
+    setText(rows[5],"Booth items: "..(data.boothCount~=nil and tostring(data.boothCount) or "—"))
+    setText(rows[6],"Decor: "..(data.decorPercent~=nil and formatNumber(data.decorPercent).."%" or "—"))
+    setText(rows[7],"Points: "..(data.points~=nil and formatNumber(data.points) or "—")..growthText(data.pointRate))
+    setText(rows[8],"Clan points: "..(data.clanPoints~=nil and formatNumber(data.clanPoints) or "—")..growthText(data.clanRate))
+    local rank=data.rank and (data.rank>0 and "#"..tostring(data.rank) or "Unranked") or "Wait..."
+    -- Hạng số giảm là tiến bộ; đổi dấu để mũi tên lên/xanh có nghĩa lên hạng.
+    setText(rows[9],"Rank: "..rank..growthText(data.rankRate and -data.rankRate))
 end
 -- [UI-STATS-PETS] — thẻ theo key, chỉ sửa/chèn/xóa phần đã đổi.
 local cards={}
