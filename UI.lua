@@ -679,17 +679,18 @@ local function renderInfo1(data)
 end
 -- [UI-STATS-INFO2] — pet/rate trái; booth/decor/points/rank phải.
 local function boostTimerText(tiers)
-    local parts={}
-    for tier=1,2 do
+    -- Chấp nhận cả snapshot cũ có đủ hai bậc và snapshot mới đọc bậc cao trước.
+    for tier=2,1,-1 do
         local seconds=tiers and tiers[tier]
-        local timer="Wait..."
-        if type(seconds)=="number" and seconds==seconds and seconds>=0 and seconds<math.huge then
-            local n=math.floor(seconds)
-            timer=n==0 and "Off" or string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
+        if type(seconds)~="number" or seconds~=seconds or seconds<0 or seconds==math.huge then
+            return "Wait..."
         end
-        parts[tier]=tostring(tier)..": "..timer
+        if seconds>0 then
+            local n=math.ceil(seconds)
+            return tostring(tier)..": "..string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
+        end
     end
-    return table.concat(parts," | ")
+    return "Off"
 end
 local function renderInfo2(data)
     local left,right=informationLabels[1],informationLabels[2]
