@@ -1,6 +1,6 @@
 -- duyvip209/t-t-c-u-y: local UI1.lua -> GitHub UI.lua.
--- Launcher: getgenv().DuyDuyConfig = {toggles={AutoFarm=false}}
--- Sau khi nạp: getgenv().DuyDuyUI:Set("AutoFarm",true/false)
+-- Launcher: getgenv().DuyDuyConfig = {toggles={EventStoreFastFarm=true}}
+-- Sau khi nạp: getgenv().DuyDuyUI:Set("EventStoreFastFarm",true/false)
 -- Config độc lập: duy duy/<UserId>/duy duy.json.
 -- MỤC LỤC (Ctrl+F theo mã):
 -- UI-00 Khởi chạy | UI-01 Registry | UI-02 Đọc/ghi config | UI-03 Tải event
@@ -199,7 +199,12 @@ end
 local previous = env.DuyDuyController
 if previous and previous.Stop then previous.Stop() end
 -- [UI-03] MODULE LOADER — tải/kiểm tra event.lua của209
+local function normalizeModuleSource(source)
+    if type(source)~="string" then return source end
+    return (source:gsub("^"..string.char(239,187,191),""):gsub("^%s+",""))
+end
 local source = state and state.eventSource or game:HttpGet(RAW_BASE.."event.lua")
+source=normalizeModuleSource(source)
 -- Không chạy file event.lua cũ (nó tự dựng UI và bật worker khi load).
 assert(type(source)=="string" and source:find("-- DUY_DUY_EVENT_MODULE_V1",1,true)==1,
     "Upload event 1.lua as event.lua to duyvip209 before using this UI.")
@@ -210,7 +215,7 @@ if type(eventContext)~="table" then eventContext={} end
 if eventContext.startedAt==nil then eventContext.startedAt=scriptStartedAt end
 local features = eventChunk(eventContext)
 assert(type(features)=="table" and type(features.Stop)=="function"
-    and type(features.AutoFarm)=="table" and type(features.Statistics)=="table",
+    and type(features.Statistics)=="table",
     "Update event 1.lua as event.lua: statistics module is required")
 -- [UI-04] RUNTIME — thay bản cũ, auto-save, API và dọn UI/worker khi đóng
 local savedControls = loadConfig()
@@ -775,7 +780,7 @@ local function registerBackground(id,feature)
 end
 -- [UI-14] STARTUP CONFIG — gộp saved/launcher trước khi kích hoạt nút
 local function finish()
-    -- Chụp baseline trước khi áp cấu hình có thể bật AutoFarm.
+    -- Chụp baseline trước khi áp cấu hình bật tính năng.
     local captured, captureProblem=pcall(features.Statistics.Start)
     if not captured then warn("[Duy Duy / Statistics] "..tostring(captureProblem)) end
     -- Chỉ áp cấu hình sau khi đã tạo hết control, và đã hợp nhất override.
@@ -794,13 +799,20 @@ local function finish()
             if values~=nil then
                 assert(type(values)=="table",key.." must be a table")
                 for id,value in pairs(values) do
+                    if id=="AutoFarm" then continue end -- Nút đã bỏ, tương thích launcher cũ.
                     assert(known[id] and known[id]~="button","Unknown config flag: "..tostring(id))
                     merged[id] = value
                 end
             end
         end
         registry:Apply(merged)
-        registry:Run(launchConfig.actions)
+        local actions={}
+        for _,action in ipairs(launchConfig.actions or {}) do
+            if type(action)~="table" or (action.set or action.press)~="AutoFarm" then
+                actions[#actions+1]=action
+            end
+        end
+        registry:Run(actions)
     end)
     if not ok then stop(); error(problem) end
     if controller.stopped then return controller end
@@ -818,8 +830,9 @@ end
 -- [UI-15] EDIT HERE: KHAI BÁO NÚT — logic cùng tên đặt trong event 1.lua
 -- BACKGROUND: không có nút; tải độc lập từ repo này.
 local settingSource=state and state.settingSource or game:HttpGet(RAW_BASE.."setting.lua")
+settingSource=normalizeModuleSource(settingSource)
 assert(type(settingSource)=="string" and settingSource:find("-- DUY_DUY_SETTINGS_V1",1,true)==1,
- "Upload setting1.lua as setting.lua before using this UI")
+ "setting.lua must start with -- DUY_DUY_SETTINGS_V1; upload the current settings module")
 local settingChunk,settingProblem=loadstring(settingSource,"@duyvip209/setting.lua")
 assert(settingChunk,settingProblem)
 settings=settingChunk()
@@ -829,8 +842,6 @@ for id in pairs(settings.Defaults) do
  registerBackground(id,features[id])
 end
 features.EventStoreSettings.configure(launchConfig.eventStore)
--- FUNCTIONS
-createToggle("AutoFarm","Auto Farm")
 -- EVENT STORE
 createToggle("EventStoreFastFarm","Event Fast Farm")
 createToggle("EventStoreAutoRegister","Auto Upgrade Register")
