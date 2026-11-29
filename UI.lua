@@ -1,7 +1,7 @@
 -- duyvip209/t-t-c-u-y: local UI1.lua -> GitHub UI.lua.
 -- Launcher: getgenv().DuyDuyConfig = {toggles={AutoFarm=false}}
 -- Sau khi nạp: getgenv().DuyDuyUI:Set("AutoFarm",true/false)
--- Config: duy duy/<UserId>/duy duy.json. Không đọc config của dự án342.
+-- Config độc lập: duy duy/<UserId>/duy duy.json.
 -- MỤC LỤC (Ctrl+F theo mã):
 -- UI-00 Khởi chạy | UI-01 Registry | UI-02 Đọc/ghi config | UI-03 Tải event
 -- UI-04 Runtime/auto-save/cleanup | UI-05 Mẫu native | UI-06 Hàm style
@@ -21,7 +21,7 @@ env.DuyDuyConfig = nil
 if type(launchConfig)~="table" then launchConfig = {} end
 local RAW_BASE = "https://raw.githubusercontent.com/duyvip209/t-t-c-u-y/refs/heads/main/"
 
--- 1. REGISTRY: bản ui_controls.lua đóng gói nguyên nguồn, không phụ thuộc repo342.
+-- 1. REGISTRY: ui_controls.lua đóng gói nguyên nguồn, không tải registry ngoài.
 -- [UI-01] BEGIN REGISTRY — dùng chung cho UI và API bên ngoài
 local createRegistry = (function()
 -- Registry chung cho bố cục UI và điều khiển từ launcher/script bên ngoài.
@@ -196,6 +196,8 @@ local function writeConfig(values)
     if not ok then warn("[Duy Duy] Cannot write config file.") end
     return ok
 end
+local previous = env.DuyDuyController
+if previous and previous.Stop then previous.Stop() end
 -- [UI-03] MODULE LOADER — tải/kiểm tra event.lua của209
 local source = state and state.eventSource or game:HttpGet(RAW_BASE.."event.lua")
 -- Không chạy file event.lua cũ (nó tự dựng UI và bật worker khi load).
@@ -211,8 +213,6 @@ assert(type(features)=="table" and type(features.Stop)=="function"
     and type(features.AutoFarm)=="table" and type(features.Statistics)=="table",
     "Update event 1.lua as event.lua: statistics module is required")
 -- [UI-04] RUNTIME — thay bản cũ, auto-save, API và dọn UI/worker khi đóng
-local previous = env.DuyDuyController
-if previous and previous.Stop then previous.Stop() end
 local savedControls = loadConfig()
 local registry = createRegistry(nil)
 local connections, registered = {}, {}
@@ -227,6 +227,8 @@ gui.ScreenInsets = Enum.ScreenInsets.None
 gui.DisplayOrder = 1500
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 local controller = {gui=gui,registry=registry,configPath=configPath,stopped=false}
+local settings
+
 local function cancelSave()
     if saveJob then pcall(task.cancel,saveJob); saveJob=nil end
 end
@@ -258,6 +260,7 @@ local function stop()
     controller.stopped = true
     registry.ready = false
     if statsJob then pcall(task.cancel,statsJob); statsJob=nil end
+    if settings then pcall(settings.Stop) end
     local ok = pcall(features.Stop)
     if not ok then warn("[Duy Duy] Feature cleanup failed.") end
     -- Giữ lựa chọn đã lưu; dừng worker không phải là người dùng tắt toggle.
@@ -753,6 +756,14 @@ local function createClose()
     registered[#registered+1] = "CloseUI"
     connections[#connections+1] = close.Activated:Connect(function() registry:Press("CloseUI") end)
 end
+-- BACKGROUND SETTINGS: API qua registry, không tạo nút.
+local function registerBackground(id,feature)
+ local control={value=false}
+ function control:Set(value) assert(type(value)=="boolean");self.value=value end
+ registry:Register(id,"toggle",control,function(on) feature.duy(on,features) end,
+  {name=id,tab="Background"})
+ registered[#registered+1]=id
+end
 -- [UI-14] STARTUP CONFIG — gộp saved/launcher trước khi kích hoạt nút
 local function finish()
     -- Chụp baseline trước khi áp cấu hình có thể bật AutoFarm.
@@ -760,6 +771,7 @@ local function finish()
     if not captured then warn("[Duy Duy / Statistics] "..tostring(captureProblem)) end
     -- Chỉ áp cấu hình sau khi đã tạo hết control, và đã hợp nhất override.
     local known, merged = {}, {}
+    for id,value in pairs(settings.Defaults) do merged[id]=value end
     for _,entry in ipairs(registry:List()) do
         known[entry.id] = entry.type
         local value = savedControls[entry.id]
@@ -795,8 +807,32 @@ end
 -- 5. KHAI BÁO CONTROL — thêm/sửa nút thường xuyên tại cuối file.
 -- ============================================================================
 -- [UI-15] EDIT HERE: KHAI BÁO NÚT — logic cùng tên đặt trong event 1.lua
+-- BACKGROUND: không có nút; tải độc lập từ repo này.
+local settingSource=state and state.settingSource or game:HttpGet(RAW_BASE.."setting.lua")
+assert(type(settingSource)=="string" and settingSource:find("-- DUY_DUY_SETTINGS_V1",1,true)==1,
+ "Upload setting1.lua as setting.lua before using this UI")
+local settingChunk,settingProblem=loadstring(settingSource,"@duyvip209/setting.lua")
+assert(settingChunk,settingProblem)
+settings=settingChunk()
+local background=settings.Configure(launchConfig,gui)
+for id in pairs(settings.Defaults) do
+ features[id]=assert(background[id],"Missing background feature: "..id)
+ registerBackground(id,features[id])
+end
+features.EventStoreSettings.configure(launchConfig.eventStore)
 -- FUNCTIONS
 createToggle("AutoFarm","Auto Farm")
+-- EVENT STORE
+createToggle("EventStoreFastFarm","Event Fast Farm")
+createToggle("EventStoreAutoRegister","Auto Upgrade Register")
+createToggle("EventStoreAutoLevel","Auto Upgrade House")
+createToggle("EventStoreAutoDecor","Auto Place Best Decor")
+createToggle("EventStoreAutoStock","Auto Stock Booth")
+createToggle("EventStoreAutoGift","Auto Open Event Gift")
+createToggle("EventStoreAutoBoost","Auto Use Event Boost")
+createToggle("EventStoreAutoMerchant","Auto Buy Decor")
+createToggle("EventStoreAutoCombine","Auto Combine Boxes")
+createToggle("EventStoreOptimize","Optimize Event")
 
 -- WINDOW
 createClose()
