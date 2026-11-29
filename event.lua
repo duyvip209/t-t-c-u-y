@@ -346,7 +346,8 @@ local function readBoostTimers(api,data)
     local result={}
     for _,family in ipairs({"CustomerRarity","BoxDrops"}) do
         local tiers={}
-        for tier=1,2 do
+        -- Bậc cao chạy trước; chỉ đọc bậc thấp khi bậc cao đã hết.
+        for tier=2,1,-1 do
             local id="MysteryStore"..family..tier
             local seconds
             if api.boostTimeLeft then
@@ -363,6 +364,7 @@ local function readBoostTimers(api,data)
                 end
             end
             tiers[tier]=seconds
+            if seconds==nil or seconds>0 then break end
         end
         result[family]=tiers
     end
