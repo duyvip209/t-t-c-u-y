@@ -302,12 +302,12 @@ function stats.ReadInfo1()
     local data=api.save.Get()
     if not data then return nil end
     local now=clock()
-    local coins,diamonds=api.currency.Get("Coins"),api.currency.Get("Diamonds")
+    local coins,diamonds=api.currency.Get("MysteryStoreCoins"),api.currency.Get("Diamonds")
     local level,upgradeText=readStoreProgress(api)
     local equipped=api.pets.GetEquipped()
     local petCount=0
     if type(equipped)=="table" then for _ in pairs(equipped) do petCount+=1 end end
-    return {coins=coins,diamonds=diamonds,coinRate=rate(coins,"Coins",now),
+    return {coins=coins,diamonds=diamonds,coinRate=rate(coins,"MysteryStoreCoins",now),
         diamondRate=rate(diamonds,"Diamonds",now),level=level,upgradeText=upgradeText,
         petSlots=api.pets.GetMaxEquipped(),equipped=petCount,eggSlots=api.eggs.GetMaxHatch(),
         elapsed=math.max(0,now-startedAt)}
@@ -333,6 +333,9 @@ local function readEventInfo(api,data,now)
     local out={}
     local plot=api.store.Feature("Base").Plot()
     if plot and not plot:IsDestroyed() then
+        local defs=api.upgradeDefs
+        local power=api.upgrades.GetPower(defs.Id("BoothSlots")) or 0
+        out.boothCapacity=math.clamp(math.floor(defs.BOOTH_BASE+power),defs.BOOTH_BASE,defs.BOOTH_MAX)
         out.boothCount=0
         for _,entry in pairs(plot:Save("Booth") or {}) do
             if type(entry)=="table" and entry.Id then out.boothCount+=1 end
