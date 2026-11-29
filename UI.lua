@@ -170,12 +170,17 @@ local configPath = configFolder.."/duy duy.json"
 local disk = state and state.configIO or {
     read=readfile, write=writefile, exists=isfile, mkdir=makefolder,
 }
+local savedMode
+local selectedMode
+local savedByMode={}
 local function loadConfig()
     if type(disk.read)~="function" or type(disk.exists)~="function" then return {} end
     local ok, result = pcall(function()
         if not disk.exists(configPath) then return {} end
         local data = http:JSONDecode(disk.read(configPath))
         assert(type(data)=="table" and data.version==1 and type(data.controls)=="table")
+        savedMode=(data.mode=="rank" or data.mode=="event") and data.mode or nil
+        if type(data.modes)=="table" then savedByMode=data.modes end
         return data.controls
     end)
     if not ok then warn("[Duy Duy] Cannot read saved config; using defaults."); return {} end
@@ -191,7 +196,8 @@ local function writeConfig(values)
             pcall(disk.mkdir,"duy duy")
             pcall(disk.mkdir,configFolder)
         end
-        disk.write(configPath,http:JSONEncode({version=1,controls=values}))
+        if selectedMode then savedByMode[selectedMode]=values end
+        disk.write(configPath,http:JSONEncode({version=1,mode=selectedMode,controls=values,modes=savedByMode}))
     end)
     if not ok then warn("[Duy Duy] Cannot write config file.") end
     return ok
@@ -219,6 +225,21 @@ assert(type(features)=="table" and type(features.Stop)=="function"
     "Update event 1.lua as event.lua: statistics module is required")
 -- [UI-04] RUNTIME — thay bản cũ, auto-save, API và dọn UI/worker khi đóng
 local savedControls = loadConfig()
+local requestedRank,requestedEvent
+for _,key in ipairs({"controls","toggles","flags"}) do
+ for id,value in pairs(type(launchConfig[key])=="table" and launchConfig[key] or {}) do
+  if id=="AutoRank" and value==true then requestedRank=true end
+  if type(id)=="string" and id:match("^EventStore") and value==true then requestedEvent=true end
+ end
+end
+selectedMode=launchConfig.mode or (requestedRank and "rank") or (requestedEvent and "event") or savedMode or (savedControls.AutoRank and "rank") or "event"
+assert(selectedMode=="rank" or selectedMode=="event","mode must be rank or event")
+if type(savedByMode[selectedMode])=="table" then savedControls=savedByMode[selectedMode] end
+local function oppositeModeControl(id)
+ if type(id)~="string" then return false end
+ return selectedMode=="rank" and id:match("^EventStore")~=nil
+  or selectedMode=="event" and (id=="AutoRank" or id=="AutoRebirth" or id=="RankMastery99")
+end
 local registry = createRegistry(nil)
 local connections, registered = {}, {}
 local restoring = true
@@ -671,7 +692,7 @@ local function renderInfo1(data)
     setText(left[3],"Egg slots: "..formatNumber(data.eggSlots))
     local seconds=math.floor(data.elapsed or 0)
     setText(left[4],("Uptime: %02d:%02d:%02d"):format(math.floor(seconds/3600),math.floor(seconds/60)%60,seconds%60))
-    if rankFeatures and rankFeatures.IsEnabled() then return end
+    if selectedMode=="rank" then return end
     setText(right[1],"Event coins: "..formatNumber(data.coins)..growthText(data.coinRate))
     setText(right[2],"Level: "..tostring(data.level or "X"))
     setText(right[8],"Upd: "..tostring(data.upgradeText or "X"))
@@ -694,27 +715,32 @@ local function renderRankInfo(data)
  local rows=informationLabels[2]
  rows[1].TextSize=30
  rows[8].TextSize=20
- rows[9].TextColor3=Color3.fromRGB(35,125,235)
- rows[10].Visible=false
+ rows[9].TextColor3=Color3.fromRGB(69,70,76)
+ rows[10].TextColor3=Color3.fromRGB(35,125,235)
+ rows[10].Visible=true
  if not data then
-  for index=1,9 do setText(rows[index],"Wait...") end
+  for index=1,10 do setText(rows[index],"Wait...") end
   return
  end
  setText(rows[1],"Rank "..tostring(data.rank))
  setText(rows[2],"Stars: "..formatNumber(data.current).." / "..formatNumber(data.required)
   ..(data.remaining and " ("..formatNumber(data.remaining).." left)" or ""))
+ setText(rows[3],"Rebirth: "..tostring(data.rebirths or 0)
+  ..(data.nextRebirth and (" → "..data.nextRebirth.." · Area "..tostring(data.rebirthArea)) or " · Max")
+  ..(data.selectedMastery and ("\nMastery: "..data.selectedMastery.." Lv."..tostring(data.masteryLevel or "—")) or "")
+  ..(data.masteryStatus and ("\n"..data.masteryStatus) or ""))
  for stars=1,4 do
   local quest=data.quests[stars]
-  setText(rows[stars+2],quest and (tostring(stars).."★ "..quest.title.." · "..formatNumber(quest.current).." / "..formatNumber(quest.target)) or (tostring(stars).."★ —"))
+  setText(rows[stars+3],quest and (tostring(stars).."★ "..quest.title.." · "..formatNumber(quest.current).." / "..formatNumber(quest.target)) or (tostring(stars).."★ —"))
  end
- setText(rows[7],"Stars earned: "..formatNumber(data.totalStars))
- setText(rows[8],"Stars / 5 min: "..(data.starsPer5 and formatNumber(data.starsPer5) or "Wait..."))
+ setText(rows[8],"Stars earned: "..formatNumber(data.totalStars))
+ setText(rows[9],"Stars / 5 min: "..(data.starsPer5 and formatNumber(data.starsPer5) or "Wait..."))
  local eta="Wait..."
  if data.eta then
   local n=math.max(0,math.ceil(data.eta))
   eta=string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
  end
- setText(rows[9],data.maxRank and "Max rank" or ("ETA Rank "..tostring(data.targetRank)..": "..eta))
+ setText(rows[10],data.maxRank and "Max rank" or ("ETA Rank "..tostring(data.targetRank)..": "..eta))
 end
 local function renderInfo2(data)
     local left,right=informationLabels[1],informationLabels[2]
@@ -722,12 +748,12 @@ local function renderInfo2(data)
         setText(left[index+4],kind..": "..string.format("%.0f",data.counts[kind] or 0)..growthText(data.rates[kind]))
     end
     setText(left[8],"Eggs/h: "..(data.eggRate~=nil and formatNumber(data.eggRate) or "Wait..."))
-    if rankFeatures and rankFeatures.IsEnabled() then
+    if selectedMode=="rank" then
         renderRankInfo(rankFeatures.RankStatistics.Read())
         return
     end
     right[1].TextSize=20;right[8].TextSize=15
-    right[9].TextColor3=Color3.fromRGB(69,70,76);right[10].Visible=true
+    right[9].TextColor3=Color3.fromRGB(69,70,76);right[10].TextColor3=Color3.fromRGB(69,70,76);right[10].Visible=true
     local count=data.boothCount~=nil and tostring(data.boothCount) or "—"
     local capacity=data.boothCapacity~=nil and tostring(data.boothCapacity) or "?"
     setText(right[3],"Booth boxes: "..count.." / "..capacity)
@@ -883,6 +909,43 @@ local function createToggle(id,caption)
         registry:Set(id,not control.value)
     end)
 end
+-- [UI-MASTERY] Dropdown native style, có cuộn; không tự chọn mục đầu để tiêu lọ.
+local function createMasteryDropdown()
+ local feature=rankFeatures.RankMastery99
+ local options=feature.getOptions()
+ local slot=group(list,"RankMastery99",0,0,338,66)
+ slot.LayoutOrder=#list:GetChildren()
+ local caption=text(slot,"Mastery 99",4,19,170,28,true)
+ caption.TextXAlignment=Enum.TextXAlignment.Left
+ local selectButton,selectLabel=button(slot,greenTemplate,"Selection","Choose...",190,4,140,58)
+ selectButton.AnchorPoint=Vector2.new(1,0);selectButton.Position=UDim2.new(1,-6,0,4)
+ local picker=frame(panel,"MasteryPicker",0,0,520,380,false,3)
+ picker.AnchorPoint=Vector2.new(0.5,0.5);picker.Position=UDim2.fromScale(0.5,0.5)
+ picker.Visible=false;picker.ZIndex=50
+ text(picker,"Use Ultra Potion on",16,12,420,30,true)
+ local close=button(picker,redTemplate,"Back","×",460,8,48,40)
+ connections[#connections+1]=close.Activated:Connect(function()picker.Visible=false end)
+ local choices=Instance.new("ScrollingFrame")
+ choices.Name="Choices";choices.BackgroundTransparency=1;choices.BorderSizePixel=0
+ choices.Position=UDim2.fromOffset(12,56);choices.Size=UDim2.new(1,-24,1,-68)
+ choices.CanvasSize=UDim2.new();choices.AutomaticCanvasSize=Enum.AutomaticSize.Y
+ choices.ScrollBarThickness=5;choices.Parent=picker
+ local layout=Instance.new("UIListLayout");layout.Padding=UDim.new(0,6);layout.SortOrder=Enum.SortOrder.LayoutOrder;layout.Parent=choices
+ local control={value={options[1]},options=options,multiSelect=false}
+ function control:Set(value)
+  local item=type(value)=="table" and value[1] or value
+  assert(table.find(options,item),"Unknown mastery: "..tostring(item))
+  self.value={item};selectLabel.Text=item=="Choose mastery..." and "Choose..." or item
+ end
+ registry:Register("RankMastery99","dropdown",control,feature.setSelection,{name="Use Ultra Mastery Potion on",tab="Rank"})
+ registered[#registered+1]="RankMastery99"
+ for index,option in ipairs(options) do
+  local choose=button(choices,greenTemplate,"Option"..index,option,0,0,476,36)
+  choose.LayoutOrder=index
+  connections[#connections+1]=choose.Activated:Connect(function()registry:Set("RankMastery99",option);picker.Visible=false end)
+ end
+ connections[#connections+1]=selectButton.Activated:Connect(function()picker.Visible=not picker.Visible end)
+end
 -- BACKGROUND SETTINGS: API qua registry, không tạo nút.
 local function registerBackground(id,feature)
  local control={value=false}
@@ -912,12 +975,13 @@ local function finish()
             if values~=nil then
                 assert(type(values)=="table",key.." must be a table")
                 for id,value in pairs(values) do
-                    if id=="AutoFarm" then continue end -- Nút đã bỏ, tương thích launcher cũ.
+                    if id=="AutoFarm" or oppositeModeControl(id) then continue end -- Nút đã bỏ, tương thích launcher cũ.
                     assert(known[id] and known[id]~="button","Unknown config flag: "..tostring(id))
                     merged[id] = value
                 end
             end
         end
+        if selectedMode=="rank" and launchConfig.mastery99~=nil then merged.RankMastery99=launchConfig.mastery99 end
         -- Hợp nhất chế độ trước khi bật worker: không thoáng vào event khi mở Auto Rank.
         if merged.AutoRank==true then
             for _,entry in ipairs(registry:List()) do
@@ -927,7 +991,7 @@ local function finish()
         registry:Apply(merged)
         local actions={}
         for _,action in ipairs(launchConfig.actions or {}) do
-            if type(action)~="table" or (action.set or action.press)~="AutoFarm" and (action.set or action.press)~="CloseUI" then
+            if type(action)~="table" or (action.set or action.press)~="AutoFarm" and (action.set or action.press)~="CloseUI" and not oppositeModeControl(action.set or action.press) then
                 actions[#actions+1]=action
             end
         end
@@ -967,7 +1031,8 @@ for id in pairs(settings.Defaults) do
  registerBackground(id,features[id])
 end
 features.EventStoreSettings.configure(launchConfig.eventStore)
--- RANK MODULE: cùng repo, không tải file từ tài khoản khác.
+-- RANK MODULE: chỉ tải khi dùng chế độ rank.
+if selectedMode=="rank" then
 local rankSource=normalizeModuleSource(state and state.rankSource or game:HttpGet(RAW_BASE.."rank.lua"))
 assert(type(rankSource)=="string" and rankSource:find("%S") and not rankSource:match("^404") and not rankSource:match("^<"),
  "Cannot load rank.lua; upload rank1.lua as rank.lua in this repository")
@@ -977,7 +1042,10 @@ rankFeatures=rankChunk(scriptStartedAt)
 assert(type(rankFeatures)=="table" and type(rankFeatures.Stop)=="function" and rankFeatures.AutoRank and rankFeatures.RankStatistics,"Invalid rank.lua module")
 rankFeatures.RankStatistics.Configure(launchConfig.rankTarget)
 features.AutoRank=rankFeatures.AutoRank
+features.AutoRebirth=rankFeatures.AutoRebirth
+end
 -- EVENT STORE
+if selectedMode=="event" then
 createToggle("EventStoreFastFarm","Event Fast Farm")
 createToggle("EventStoreAutoRegister","Auto Upgrade Register")
 createToggle("EventStoreAutoLevel","Auto Upgrade House")
@@ -988,10 +1056,15 @@ createToggle("EventStoreAutoBoost","Auto Use Event Boost")
 createToggle("EventStoreAutoMerchant","Auto Buy Decor")
 createToggle("EventStoreAutoCombine","Auto Combine Boxes")
 createToggle("EventStoreOptimize","Optimize Event")
+end
 
 
 -- RANK: đặt cuối để Auto Rank được ưu tiên nếu launcher bật cả event và rank.
+if selectedMode=="rank" then
 createToggle("AutoRank","Auto Rank")
+createToggle("AutoRebirth","Auto Rebirth")
+createMasteryDropdown()
+end
 
 -- Hoàn tất: đọc config đã lưu, áp launcher, hiện giao diện và tự lưu.
 return finish()
