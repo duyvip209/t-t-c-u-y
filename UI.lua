@@ -19,7 +19,8 @@ local env = getgenv()
 local launchConfig = env.DuyDuyConfig
 env.DuyDuyConfig = nil
 if type(launchConfig)~="table" then launchConfig = {} end
-local RAW_BASE = "https://raw.githubusercontent.com/duyvip209/t-t-c-u-y/refs/heads/main/"
+local RAW_BASE = "https://raw.githubusercontent.com/duyvip209/t-t-c-u-y/main/"
+local moduleReload = "?reload="..tostring(os.time())
 
 -- 1. REGISTRY: ui_controls.lua đóng gói nguyên nguồn, không tải registry ngoài.
 -- [UI-01] BEGIN REGISTRY — dùng chung cho UI và API bên ngoài
@@ -204,7 +205,7 @@ local function normalizeModuleSource(source)
     if type(source)~="string" then return source end
     return (source:gsub("^"..string.char(239,187,191),""):gsub("^%s+",""))
 end
-local source = state and state.eventSource or game:HttpGet(RAW_BASE.."event.lua")
+local source = state and state.eventSource or game:HttpGet(RAW_BASE.."event.lua"..moduleReload)
 source=normalizeModuleSource(source)
 -- Không chạy file event.lua cũ (nó tự dựng UI và bật worker khi load).
 assert(type(source)=="string" and source:find("-- DUY_DUY_EVENT_MODULE_V1",1,true)==1,
@@ -898,7 +899,7 @@ end
 -- ============================================================================
 -- [UI-15] EDIT HERE: KHAI BÁO NÚT — logic cùng tên đặt trong event 1.lua
 -- BACKGROUND: không có nút; tải độc lập từ repo này.
-local settingSource=state and state.settingSource or game:HttpGet(RAW_BASE.."setting.lua")
+local settingSource=state and state.settingSource or game:HttpGet(RAW_BASE.."setting.lua"..moduleReload)
 settingSource=normalizeModuleSource(settingSource)
 assert(type(settingSource)=="string" and settingSource:find("%S"),"setting.lua is empty")
 assert(not settingSource:match("^404") and not settingSource:match("^<"),
