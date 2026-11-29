@@ -488,7 +488,7 @@ scroll.Parent = panel
 -- [UI-10] INFORMATION — chỉ dựng nhãn; dữ liệu/tính toán nằm ở ST-INFO1/2.
 local informationLabels={}
 local informationBoxes={}
-local rowCounts={6,4}
+local rowCounts={7,4}
 for index=1,2 do
     local box = group(scroll,"Information"..index,(index-1)*352,0,336,0)
     box.AutomaticSize=Enum.AutomaticSize.Y
@@ -598,17 +598,18 @@ end
 local function setText(label,value)
     if label.Text~=value then label.Text=value end
 end
--- [UI-STATS-INFO1] — sáu dòng của bảng bên trái.
+-- [UI-STATS-INFO1] — bảy dòng của bảng bên trái; Upd theo thứ tự TRACKS game.
 local function renderInfo1(data)
     local rows=informationLabels[1]
     setText(rows[1],"Coins: "..formatNumber(data.coins)..growthText(data.coinRate))
     setText(rows[2],"Diamonds: "..formatNumber(data.diamonds)..growthText(data.diamondRate))
-    setText(rows[3],"Zone: "..tostring(data.zone or "X"))
+    setText(rows[3],"Level: "..tostring(data.level or "X"))
     setText(rows[4],"Pet slots: "..formatNumber(data.equipped).." / "..formatNumber(data.petSlots))
     setText(rows[5],"Egg slots: "..formatNumber(data.eggSlots))
     local seconds=math.floor(data.elapsed or 0)
     setText(rows[6],("Uptime: %02d:%02d:%02d"):format(math.floor(seconds/3600),
         math.floor(seconds/60)%60,seconds%60))
+    setText(rows[7],"Upd: "..tostring(data.upgradeText or "X"))
 end
 -- [UI-STATS-INFO2] — chỉ hiện tăng pet dương; tốc độ trứng chờ đủ1h.
 local function renderInfo2(data)
