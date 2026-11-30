@@ -489,6 +489,7 @@ local dependencies
 local lease
 local assigned = {}
 local movement={mode="teleport",timeout=45,version=0}
+local boostSelection={CustomerRarity=true,BoxDrops=true}
 local boxKeep: {[string]:number} = {["MysteryStore Box 3"]=0,["MysteryStore Box 4"]=0}
 
 -- ============================================================================
@@ -1042,7 +1043,9 @@ local function boostStep(c)
     local flag="EventStoreAutoBoost"
     if not enabled(flag) or waiting("boost",c) then return end
     local allowed={}
-    for _,id in pairs(c.api.boostDefs.ITEMS) do allowed[id]=true end
+    for family,id in pairs(c.api.boostDefs.ITEMS) do
+        if boostSelection[family] then allowed[id]=true end
+    end
     local candidates={}
     for uid,item in pairs(inventory(c.data,"Consumable")) do
         if allowed[item.id] and not item._lk and (item._am or 1)>0 then
@@ -1073,7 +1076,11 @@ local function boostStep(c)
             return false,"Stack boost chưa sẵn sàng."
         end,function(f)
             local item=inventory(f.data,"Consumable")[p.uid]
-            return item and item.id==p.id and (item.tn or 1)==p.tier and not item._lk and (item._am or 1)>=count
+            local selected=false
+            for family,id in pairs(f.api.boostDefs.ITEMS) do
+                if id==p.id and boostSelection[family] then selected=true;break end
+            end
+            return selected and item and item.id==p.id and (item.tn or 1)==p.tier and not item._lk and (item._am or 1)>=count
         end,nil,false,"boost")
         if sent then return end
     end
@@ -1383,6 +1390,15 @@ local function configure(settings)
     assert(mode=="teleport" or mode=="walk","eventStore.movement cần là teleport hoặc walk")
     local timeout=tonumber(settings.walkTimeout) or movement.timeout
     assert(timeout>=5 and timeout<=180,"eventStore.walkTimeout cần từ5 tới180giây")
+    local boosts=table.clone(boostSelection)
+    if settings.boosts~=nil then
+        assert(type(settings.boosts)=="table","eventStore.boosts cần là bảng")
+        for family,on in pairs(settings.boosts) do
+            assert(boosts[family]~=nil,"eventStore.boosts chỉ nhận CustomerRarity và BoxDrops")
+            assert(type(on)=="boolean","eventStore.boosts cần true/false")
+            boosts[family]=on
+        end
+    end
     local keep={}
     for id,count in pairs(boxKeep) do keep[id]=count end
     if settings.keepBoxes~=nil then
@@ -1397,6 +1413,7 @@ local function configure(settings)
     movement.version+=1
     movement.mode, movement.timeout=mode,timeout
     boxKeep=keep
+    boostSelection=boosts
     if lease then releaseLease() end
 end
 controller.Configure=configure
