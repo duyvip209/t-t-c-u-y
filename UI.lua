@@ -198,27 +198,34 @@ local function writeConfig(values)
     if not ok then warn("[Duy Duy] Cannot write config file.") end
     return ok
 end
-local previous = env.DuyDuyController
-if previous and previous.Stop then previous.Stop() end
--- [UI-03] MODULE LOADER — tải/kiểm tra event.lua của209
-local function normalizeModuleSource(source)
-    if type(source)~="string" then return source end
-    return (source:gsub("^"..string.char(239,187,191),""):gsub("^%s+",""))
+-- [UI-03] LOAD MODULES — chỉ tải/biên dịch file, không kiểm marker/phiên bản.
+-- Tải đủ hai module trước khi dừng phiên cũ hoặc khởi tạo chức năng mới.
+local function loadModule(name,providedSource)
+    local source=providedSource
+    if source==nil then
+        local ok,value=pcall(game.HttpGet,game,RAW_BASE..name..moduleReload)
+        if not ok then error("Cannot download "..name.."; previous session was left running",0) end
+        source=value
+    end
+    if type(source)~="string" then error(name.." did not return source text",0) end
+    source=source:gsub("^"..string.char(239,187,191),""):gsub("^%s+","")
+    if source=="" or source:match("^404") or source:match("^<") then
+        error("Cannot load "..name..": empty file or HTTP error page",0)
+    end
+    local chunk,problem=loadstring(source,"@duyvip209/"..name)
+    if not chunk then error(name..": "..tostring(problem),0) end
+    return chunk
 end
-local source = state and state.eventSource or game:HttpGet(RAW_BASE.."event.lua"..moduleReload)
-source=normalizeModuleSource(source)
--- Không chạy file event.lua cũ (nó tự dựng UI và bật worker khi load).
-assert(type(source)=="string" and source:find("-- DUY_DUY_EVENT_MODULE_V1",1,true)==1,
-    "Upload event 1.lua as event.lua to duyvip209 before using this UI.")
-local eventChunk, compileProblem = loadstring(source,"@duyvip209/event.lua")
-assert(eventChunk,compileProblem)
-local eventContext = state and state.eventContext or {}
+local featureChunk=loadModule("event.lua",state and state.eventSource)
+local settingChunk=loadModule("setting.lua",state and state.settingSource)
+local previous=env.DuyDuyController
+if previous and previous.Stop then previous.Stop() end
+local eventContext=state and state.eventContext or {}
 if type(eventContext)~="table" then eventContext={} end
 if eventContext.startedAt==nil then eventContext.startedAt=scriptStartedAt end
-local features = eventChunk(eventContext)
-assert(type(features)=="table" and type(features.Stop)=="function"
-    and type(features.Statistics)=="table",
-    "Update event 1.lua as event.lua: statistics module is required")
+local features=featureChunk(eventContext)
+assert(type(features)=="table" and type(features.Stop)=="function" and type(features.Statistics)=="table",
+    "event.lua must return features, Stop and Statistics")
 -- [UI-04] RUNTIME — thay bản cũ, auto-save, API và dọn UI/worker khi đóng
 local savedControls = loadConfig()
 -- Bỏ qua control của bản rank đã tách riêng và các nút đã nghỉ.
@@ -238,6 +245,21 @@ gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 local controller = {gui=gui,registry=registry,configPath=configPath,stopped=false}
 controller.boostReaderVersion="boost-ui-3"
 local settings
+
+
+-- [UI-BACKGROUND] Khởi tạo setting và đăng ký nền; không chứa nút hay xử lý quest.
+local function configureBackground(registerBackground)
+    settings=settingChunk()
+    assert(type(settings)=="table" and type(settings.Configure)=="function"
+     and type(settings.Stop)=="function" and type(settings.Defaults)=="table",
+     "setting.lua must return Configure, Stop and Defaults")
+    local background=settings.Configure(launchConfig,gui)
+    for id in pairs(settings.Defaults) do
+     features[id]=assert(background[id],"Missing background feature: "..id)
+     registerBackground(id,features[id])
+    end
+    features.EventStoreSettings.configure(launchConfig.eventStore)
+end
 
 local function cancelSave()
     if saveJob then pcall(task.cancel,saveJob); saveJob=nil end
@@ -910,23 +932,7 @@ end
 -- ============================================================================
 -- [UI-15] EDIT HERE: KHAI BÁO NÚT — logic cùng tên đặt trong event 1.lua
 -- BACKGROUND: không có nút; tải độc lập từ repo này.
-local settingSource=state and state.settingSource or game:HttpGet(RAW_BASE.."setting.lua"..moduleReload)
-settingSource=normalizeModuleSource(settingSource)
-assert(type(settingSource)=="string" and settingSource:find("%S"),"setting.lua is empty")
-assert(not settingSource:match("^404") and not settingSource:match("^<"),
- "Cannot download setting.lua: GitHub returned an error page")
-local settingChunk,settingProblem=loadstring(settingSource,"@duyvip209/setting.lua")
-assert(settingChunk,settingProblem)
-settings=settingChunk()
-assert(type(settings)=="table" and type(settings.Configure)=="function"
- and type(settings.Stop)=="function" and type(settings.Defaults)=="table",
- "setting.lua must return Configure, Stop and Defaults")
-local background=settings.Configure(launchConfig,gui)
-for id in pairs(settings.Defaults) do
- features[id]=assert(background[id],"Missing background feature: "..id)
- registerBackground(id,features[id])
-end
-features.EventStoreSettings.configure(launchConfig.eventStore)
+configureBackground(registerBackground)
 -- EVENT STORE
 createToggle("EventStoreFastFarm","Event Fast Farm")
 createToggle("EventStoreAutoRegister","Auto Upgrade Register")
