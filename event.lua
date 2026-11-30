@@ -488,6 +488,8 @@ environment.DuyDuy209MysteryStore = controller
 local dependencies
 local lease
 local assigned = {}
+local nativeFarm={owned=false,nextAttempt=0}
+local padContext
 local movement={mode="teleport",timeout=45,version=0}
 local boostSelection={CustomerRarity=true,BoxDrops=true}
 local boxKeep: {[string]:number} = {["MysteryStore Box 3"]=0,["MysteryStore Box 4"]=0}
@@ -518,6 +520,7 @@ local function api()
         consumables=require(client.ConsumableCmds),
         boostDefs=require(library.Util.MysteryStoreBoosts),
         playerPet=require(client.PlayerPet),pets=require(client.PetCmds),
+        autoFarm=require(client.AutoFarmCmds),
         breaks=require(client.BreakableFrontend),
         instanceParent=require(library.Types.Breakables).ParentType.Instance,
     }
@@ -584,6 +587,44 @@ end
 
 -- ============================================================================
 -- [MS-MOVE] Một chủ vị trí; không trả nhân vật đã chết/đổi plot hoặc tự đi nơi khác.
+local function wantsPad()
+    return enabled("EventStoreFastFarm") and enabled("EventStoreAutoStock")
+end
+local function nativeMatches(c)
+    local a=c.api.autoFarm
+    if not a.IsEnabled() or a.GetTargetParentId()~="MysteryStore" then return false end
+    local start=a.GetStartingPosition()
+    local landing=c.api.base.ZoneLanding(c.plot)
+    return start~=nil and landing~=nil and (start-landing.Position).Magnitude<=80
+end
+local function padHome(c)
+    if wantsPad() and nativeMatches(c) then return partSpot(c.model:FindFirstChild("StockPad")) end
+end
+local function releaseNativeFarm()
+    local a=nativeFarm.commands
+    if nativeFarm.owned and a and a.IsEnabled() then
+        local start=a.GetStartingPosition()
+        -- Không tắt auto farm mà người dùng đã đổi sang khu khác sau đó.
+        if a.GetTargetParentId()=="MysteryStore" and start and nativeFarm.start
+            and (start-nativeFarm.start).Magnitude<1 then a.Disable() end
+    end
+    nativeFarm={owned=false,nextAttempt=0}
+end
+local function leaveOwnedPad()
+    local c=padContext
+    padContext=nil
+    if not c or c.api.instancing.GetInstanceID()~="MysteryStore" or c.api.player.Character~=c.character
+        or c.plot:IsDestroyed() or c.api.base.Plot()~=c.plot or not c.root.Parent then return end
+    local landing=c.api.base.ZoneLanding(c.plot)
+    if not landing then return end
+    if lease and lease.context.scope==c.scope then lease.back=landing end
+    if c.api.pad.OnPad() then
+        if movement.mode=="walk" then
+            local h=c.character:FindFirstChildOfClass("Humanoid")
+            if h then h:MoveTo(landing.Position) end
+        else c.character:PivotTo(landing) end
+    end
+end
 local travel
 local function releaseLease(owned)
     if owned and lease~=owned then return end
@@ -596,9 +637,10 @@ local function releaseLease(owned)
         and not c.plot:IsDestroyed() and c.api.base.Plot()==c.plot and c.plot:GetModel()==c.model
         and c.root.Parent==c.character and (c.root.Position-old.destination.Position).Magnitude<9
         and old.version==movement.version then
+        local back=padHome(c) or old.back
         if old.mode=="walk" then
-            if valid(c,old.flag) then travel(c,old.flag,old.back,old) end
-        else c.character:PivotTo(old.back) end
+            if valid(c,old.flag) then travel(c,old.flag,back,old) end
+        else c.character:PivotTo(back) end
     end
     if old.mode=="walk" and humanoid and c.root.Parent==c.character then humanoid:MoveTo(c.root.Position) end
     if lease==old then lease=nil end
@@ -646,7 +688,7 @@ end
 local function approach(c,flag,spot)
     if not spot or lease or not valid(c,flag) then return false end
     local back=c.character:GetPivot()
-    if enabled("EventStoreAutoCombine") and c.api.pad.OnPad() then back=c.api.base.ZoneLanding(c.plot) or back end
+    if enabled("EventStoreAutoCombine") and c.api.pad.OnPad() and not padHome(c) then back=c.api.base.ZoneLanding(c.plot) or back end
     lease={context=c,flag=flag,back=back,destination=spot,mode=movement.mode,version=movement.version}
     return travel(c,flag,spot,lease)
 end
@@ -890,10 +932,52 @@ local function unlockStockStep(c)
     end
     return false
 end
+-- [MS-PAD-FARM] Ghi nhớ farm ở khu đánh, sau đó ở pad để stock liên tục.
+local function parkFarmOnPad(c)
+    if not wantsPad() then return nil end
+    if nativeFarm.owned and nativeFarm.scope~=c.scope then releaseNativeFarm() end
+    local a=c.api.autoFarm
+    if not nativeMatches(c) then
+        if a.IsEnabled() then
+            report("autofarm","Auto farm gốc đang giữ khu khác; không tự đổi lựa chọn của bạn.")
+            return nil
+        end
+        if os.clock()<nativeFarm.nextAttempt then return nil end
+        nativeFarm.nextAttempt=os.clock()+10
+        local landing=c.api.base.ZoneLanding(c.plot)
+        local ok=approach(c,"EventStoreFastFarm",landing)
+        local owned=lease
+        if ok and valid(c,"EventStoreAutoStock") then
+            local called=pcall(a.Enable)
+            if called and nativeMatches(c) then
+                nativeFarm.owned=true;nativeFarm.commands=a
+                nativeFarm.scope=c.scope;nativeFarm.start=a.GetStartingPosition()
+            else report("autofarm","Game chưa bật được auto farm; tạm dùng cách stock cũ và thử lại sau.") end
+        end
+        if owned then releaseLease(owned) end
+        if not wantsPad() then releaseNativeFarm();return true end
+        if not nativeMatches(c) then return nil end
+    end
+    report("autofarm",nil)
+    if not valid(c,"EventStoreAutoStock") then return true end
+    if c.api.pad.OnPad() then padContext=c;return true end
+    local spot=partSpot(c.model:FindFirstChild("StockPad"))
+    local arrived=approach(c,"EventStoreAutoStock",spot)
+    local owned=lease
+    -- Đích trả về vẫn là pad, kể cả booth đang đầy hoặc chưa có hộp trong kho.
+    if arrived then padContext=c end
+    if owned then
+        if arrived then owned.back=spot end
+        releaseLease(owned)
+    end
+    return true
+end
 local function stockStep(c)
     local flag="EventStoreAutoStock"
     if not enabled(flag) then return false end
     if unlockStockStep(c) then return true end
+    local parked=parkFarmOnPad(c)
+    if parked~=nil then return parked end
     if enabled("EventStoreAutoCombine") and combineChoice(c) then return false end
     if c.api.pad.BoothFull() or os.clock()<(controller.nextStock or 0) then return false end
     local count=0
@@ -1292,7 +1376,9 @@ local function stopJobs()
     for _,job in pairs(controller.jobs)do pcall(task.cancel,job)end
     table.clear(controller.jobs)
     if controller.merchantConnection then controller.merchantConnection:Disconnect();controller.merchantConnection=nil end
+    pcall(leaveOwnedPad)
     pcall(releaseLease)
+    pcall(releaseNativeFarm)
     pcall(clearFarm)
 end
 controller.Stop=function()
@@ -1335,7 +1421,7 @@ local function worker(name,delay,step)
         while controller.active and anyEnabled() do
             local ok,problem=pcall(function()
                 local c=context()
-                if c then step(c) elseif name=="farm" then clearFarm() end
+                if c then step(c) elseif name=="farm" then clearFarm();releaseNativeFarm();padContext=nil end
             end)
             if not ok then
                 if lease and lease.flag~="EventStoreAutoGift" and name=="main"
@@ -1359,6 +1445,10 @@ local function setToggle(flag,on,shared)
         return
     end
     if not on then
+        if flag=="EventStoreFastFarm" or flag=="EventStoreAutoStock" then
+            pcall(leaveOwnedPad)
+            pcall(releaseNativeFarm)
+        end
         if flag=="EventStoreFastFarm" then pcall(clearFarm) end
         if lease and lease.flag==flag then pcall(releaseLease) end
         if flag=="EventStoreAutoMerchant" and controller.merchantConnection then
@@ -1380,7 +1470,8 @@ controller.Status=function()
     for id,count in pairs(boxKeep) do keep[id]=count end
     return {active=controller.active,flags=flags,movement=movement.mode,keepBoxes=keep,moving=lease and lease.flag,
         optimizePatches=controller.optimizeCount or 0,removedHouseParts=controller.removedHouseParts or 0,
-        pending=session.pending,errors=controller.errors}
+        pending=session.pending,errors=controller.errors,nativeFarmOwned=nativeFarm.owned,
+        parkedOnPad=padContext~=nil and dependencies~=nil and dependencies.pad.OnPad() or false}
 end
 local function configure(settings)
     if not controller.active then return end
