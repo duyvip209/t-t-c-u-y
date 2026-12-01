@@ -650,7 +650,7 @@ local function releaseLease(owned)
         local back=padHome(c) or old.back
         if old.mode=="walk" then
             if valid(c,old.flag) then travel(c,old.flag,back,old) end
-        else c.character:PivotTo(back) end
+        elseif (c.root.Position-back.Position).Magnitude>2 then c.character:PivotTo(back) end
     end
     if old.mode=="walk" and humanoid and c.root.Parent==c.character then humanoid:MoveTo(c.root.Position) end
     if lease==old then lease=nil end
@@ -749,7 +749,9 @@ local function dispatch(c,flag,p,send,check,spot,forceNear,channel)
     if (lease and channel~="boost") or not valid(c,flag) or waiting(channel,c)
         or os.clock()<(session.nextAt[p.key] or 0) then return false end
     local owned
-    if forceNear or controller.near[p.kind] then
+    -- FastFarm + Stock owns the pad. Background operations may try remotely,
+    -- but a remembered proximity error must not drag the player off the pad.
+    if (forceNear or controller.near[p.kind]) and not wantsPad() then
         local ok=approach(c,flag,spot)
         owned=lease
         if not ok then releaseLease(owned);return false end
@@ -910,9 +912,7 @@ local function combineStep(c)
     local choice=combineChoice(c)
     if not choice then return false end
     choice.kind="combine";choice.key="combine:"..choice.uid
-    local onPad=c.api.pad.OnPad()
-    local spot=onPad and c.api.base.ZoneLanding(c.plot) or machineSpot(c,"MysteryStoreCombineMachine")
-    if controller.near.combine then spot=machineSpot(c,"MysteryStoreCombineMachine") end
+    local spot=machineSpot(c,"MysteryStoreCombineMachine")
     return dispatch(c,flag,choice,
         function(f)return f.plot:Invoke(f.api.definitions.NET.CombineBoxes,choice.uid,choice.sets)end,
         function(f)
@@ -924,7 +924,7 @@ local function combineStep(c)
             local required=choice.sets*f.api.combine.Ratio(choice.rung)
             return item and item.id==choice.id and not item._lk
                 and (item._am or 1)>=required and available-(boxKeep[choice.id] or 0)>=required
-        end,spot,onPad)
+        end,spot,false)
 end
 
 -- ============================================================================
@@ -988,6 +988,7 @@ local function stockStep(c)
     if unlockStockStep(c) then return true end
     local parked=parkFarmOnPad(c)
     if parked~=nil then return parked end
+    if wantsPad() then return true end
     if enabled("EventStoreAutoCombine") and combineChoice(c) then return false end
     if c.api.pad.BoothFull() or os.clock()<(controller.nextStock or 0) then return false end
     local count=0
@@ -1097,6 +1098,11 @@ local function merchantStep(c)
     end
     local shelf=controller.offers and controller.offers.MysteryStoreDecorMerchant
     if not shelf then
+        if wantsPad() then
+            controller.nextOffers=os.clock()+15
+            report("merchant","Chưa có danh sách hàng; giữ nguyên vị trí pad booth, không đi tới quầy.")
+            return false
+        end
         -- Một số server chỉ gửi offers sau khi quầy ở gần được đăng ký.
         -- Quầy đổi hàng mỗi 10 phút, tránh cứ 15 giây lại rời khu farm.
         if controller.merchantVisitScope==c.scope and os.clock()<(controller.nextMerchantVisitAt or 0) then return false end
@@ -1384,6 +1390,12 @@ end
 -- [MS-WORKERS] Main tuần tự; farm/gift/boost riêng, không bị animation giữ vòng chính.
 local function mainStep(c)
     if waiting("main",c) or lease then return end
+    -- Establish native farming once, then park before independent operations.
+    -- Only plot changes / disabled native farming require another setup visit.
+    if wantsPad() and (not nativeMatches(c) or not c.api.pad.OnPad()) then
+        parkFarmOnPad(c)
+        return
+    end
     if unlockStockStep(c) or levelStep(c) or registerStep(c) or decorStep(c) or combineStep(c) or merchantStep(c) or stockStep(c) then return end
     if enabled("EventStoreFastFarm") and not lease and not c.api.pad.OnPad() then
         local landing=c.api.base.ZoneLanding(c.plot)
