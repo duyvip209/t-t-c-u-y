@@ -1893,6 +1893,14 @@ function api.Configure(config,gui)
  local super=all.OptimizeSuper
  local original=super.duy
  super.duy=function(on,shared) original(on,shared);suppressGameUI(on) end
+ if config.mode=="normal" then
+  for id,feature in pairs(all) do
+   if type(id)=="string" and id:match("^Optimize") and type(feature)=="table" and type(feature.duy)=="function" then
+    local disable=feature.duy
+    feature.duy=function(_,shared)return disable(false,shared)end
+   end
+  end
+ end
  startAntiAfk()
  return all
 end
