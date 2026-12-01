@@ -948,12 +948,17 @@ local function parkFarmOnPad(c)
     if nativeFarm.owned and nativeFarm.scope~=c.scope then releaseNativeFarm() end
     local a=c.api.autoFarm
     if not nativeMatches(c) then
-        if a.IsEnabled() then
-            report("autofarm","Auto farm gốc đang giữ khu khác; không tự đổi lựa chọn của bạn.")
-            return nil
-        end
         if os.clock()<nativeFarm.nextAttempt then return nil end
         nativeFarm.nextAttempt=os.clock()+10
+        if a.IsEnabled() then
+            -- FastFarm + Stock explicitly requests this plot's pad. A stale
+            -- native target from another shop must not block setup forever.
+            local disabled=pcall(a.Disable)
+            if not disabled or a.IsEnabled() then
+                report("autofarm","Chưa tắt được vị trí auto farm cũ; chờ thử lại.")
+                return nil
+            end
+        end
         local landing=c.api.base.ZoneLanding(c.plot)
         local ok=approach(c,"EventStoreFastFarm",landing)
         local owned=lease
@@ -962,7 +967,7 @@ local function parkFarmOnPad(c)
             if called and nativeMatches(c) then
                 nativeFarm.owned=true;nativeFarm.commands=a
                 nativeFarm.scope=c.scope;nativeFarm.start=a.GetStartingPosition()
-            else report("autofarm","Game chưa bật được auto farm; tạm dùng cách stock cũ và thử lại sau.") end
+            else report("autofarm","Game chưa bật được auto farm tại shop; chờ thử lại.") end
         end
         if owned then releaseLease(owned) end
         if not wantsPad() then releaseNativeFarm();return true end
