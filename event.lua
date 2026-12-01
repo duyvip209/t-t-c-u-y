@@ -322,12 +322,20 @@ local eventBaselines={}
 local function eventRate(key,value,now,scope)
     if not validNumber(value) then return nil end
     local baseline=eventBaselines[key]
-    if not baseline or baseline.scope~=scope then
-        baseline={value=value,at=now,scope=scope};eventBaselines[key]=baseline
+    local reset=baseline and key~="rank" and value<baseline.last
+    if not baseline or baseline.scope~=scope or reset or now-baseline.seen>=3600 then
+        if key=="points" then eventBaselines.rank=nil end
+        eventBaselines[key]={value=value,last=value,seen=now,deadline=now+3600,scope=scope}
+        return nil
     end
-    local elapsed=now-baseline.at
-    if elapsed<3600 then return nil end
-    return (value-baseline.value)*3600/elapsed
+    if now>=baseline.deadline then
+        baseline.completed=value-baseline.value
+        baseline.value=value
+        baseline.deadline+=3600
+    end
+    baseline.last=value
+    baseline.seen=now
+    return baseline.completed
 end
 -- [ST-BOOSTS] ID hiệu lực đã xác minh; không dùng số lượng consumable làm timer.
 local function readBoostTimers(api,data)
@@ -419,8 +427,10 @@ local function readEventInfo(api,data,now)
     local personal=board and board.LocalPlayer
     local own=data and data.InstanceVars and data.InstanceVars.MysteryStore
     local score=personal and personal.Score
-    out.points=validNumber(score) and score or own and own.SalePoints
-    out.pointRate=eventRate("points",out.points,now,"MysteryStoreSales")
+    local savedPoints=own and own.SalePoints
+    local useSave=validNumber(savedPoints)
+    out.points=useSave and savedPoints or score
+    out.pointRate=eventRate("points",out.points,now,useSave and "sale-save" or "sale-board")
     local rank=personal and personal.GlobalRank
     if validNumber(rank) and rank>=0 and rank==math.floor(rank) then
         out.rank=rank
