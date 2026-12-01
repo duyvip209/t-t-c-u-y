@@ -14,11 +14,16 @@
 -- ============================================================================
 -- [UI-00] KHỞI CHẠY / NHẬN CẤU HÌNH NGOÀI
 local state = ...
+-- Launcher: mode = "normal" hoặc "kaitun".
+local DEFAULT_MODE = "kaitun"
 local scriptStartedAt = os.clock()
 local env = getgenv()
 local launchConfig = env.DuyDuyConfig
 env.DuyDuyConfig = nil
 if type(launchConfig)~="table" then launchConfig = {} end
+local playMode=tostring(launchConfig.mode or DEFAULT_MODE):lower()
+assert(playMode=="normal" or playMode=="kaitun","mode must be normal or kaitun")
+launchConfig.mode=playMode
 local RAW_BASE = "https://raw.githubusercontent.com/duyvip453/t-t-c-u-y/main/"
 local moduleReload = "?reload="..tostring(os.time())
 
@@ -384,7 +389,7 @@ if dividerTemplate and not dividerTemplate:IsA("GuiObject") then dividerTemplate
 local surface = Instance.new("Frame")
 surface.Name = "Viewport"
 surface.Size = UDim2.fromScale(1,1)
-surface.BackgroundTransparency = 0
+surface.BackgroundTransparency = playMode=="normal" and 1 or 0
 surface.BackgroundColor3 = Color3.new(1,1,1)
 surface.Parent = gui
 
@@ -532,6 +537,29 @@ local function resize()
     if shadowScale then shadowScale.Scale = scale.Scale end
 end
 connections[#connections+1] = surface:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
+
+-- [UI-VISIBILITY] Normal: ẩn bảng và mở lại bằng nút nhỏ trên hotbar.
+if playMode=="normal" then
+    local hideButton=button(panel,redTemplate,"HideUI","−",674,8,48,38)
+    local showButton=button(surface,greenTemplate,"ShowUI","Event",0,0,64,38)
+    showButton.AnchorPoint=Vector2.new(0.5,1)
+    showButton.Position=UDim2.new(0.5,0,1,-112)
+    showButton.Visible=false
+    local function setVisible(visible)
+        panel.Visible=visible
+        if shadow then shadow.Visible=visible end
+        showButton.Visible=not visible
+    end
+    for id,callback in pairs({
+        HideUI=function()setVisible(false)end,
+        ShowUI=function()setVisible(true)end,
+    }) do
+        registry:Register(id,"button",{},callback,{name=id,tab="Window"})
+        registered[#registered+1]=id
+    end
+    connections[#connections+1]=hideButton.Activated:Connect(function()registry:Press("HideUI")end)
+    connections[#connections+1]=showButton.Activated:Connect(function()registry:Press("ShowUI")end)
+end
 
 -- Tiêu đề và SideIcon giống Inventory: nổi trực tiếp trên mép, không có nền badge.
 -- [UI-08] BRAND — ảnh pet, khoảng cách và chữ Admin Command
@@ -862,6 +890,7 @@ local function createToggle(id,caption)
     local control = {value=false}
     function control:Set(value,_silent)
         assert(type(value)=="boolean","Toggle value must be true/false")
+        if playMode=="normal" and id=="EventStoreOptimize" then value=false end
         self.value = value
         controlLabel.Text = value and "ON" or "Off"
         gradientFrom(value and greenTemplate or redTemplate,controlButton)
@@ -908,9 +937,19 @@ local function finish()
                 end
             end
         end
+        if playMode=="normal" then
+            for id,kind in pairs(known) do
+                if kind=="toggle" and (settings.Defaults[id]==nil or id:find("Optimize",1,true)) then
+                    merged[id]=false
+                end
+            end
+        end
         registry:Apply(merged)
         local actions={}
         for _,action in ipairs(launchConfig.actions or {}) do
+            local id=type(action)=="table" and action.set
+            if playMode=="normal" and id and known[id]=="toggle"
+                and (settings.Defaults[id]==nil or id:find("Optimize",1,true)) then continue end
             if type(action)~="table" or not retiredControls[action.set or action.press] then
                 actions[#actions+1]=action
             end
