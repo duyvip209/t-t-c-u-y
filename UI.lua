@@ -1,4 +1,4 @@
--- duyvip209/t-t-c-u-y: local UI1.lua -> GitHub UI.lua.
+-- duyvip453/t-t-c-u-y: local UI1.lua -> GitHub UI.lua.
 -- Launcher: getgenv().DuyDuyConfig = {toggles={EventStoreFastFarm=true}}
 -- Sau khi nạp: getgenv().DuyDuyUI:Set("EventStoreFastFarm",true/false)
 -- Config độc lập: duy duy/<UserId>/duy duy.json.
@@ -19,7 +19,7 @@ local env = getgenv()
 local launchConfig = env.DuyDuyConfig
 env.DuyDuyConfig = nil
 if type(launchConfig)~="table" then launchConfig = {} end
-local RAW_BASE = "https://raw.githubusercontent.com/duyvip209/t-t-c-u-y/main/"
+local RAW_BASE = "https://raw.githubusercontent.com/duyvip453/t-t-c-u-y/main/"
 local moduleReload = "?reload="..tostring(os.time())
 
 -- 1. REGISTRY: ui_controls.lua đóng gói nguyên nguồn, không tải registry ngoài.
@@ -212,7 +212,7 @@ local function loadModule(name,providedSource)
     if source=="" or source:match("^404") or source:match("^<") then
         error("Cannot load "..name..": empty file or HTTP error page",0)
     end
-    local chunk,problem=loadstring(source,"@duyvip209/"..name)
+    local chunk,problem=loadstring(source,"@duyvip453/"..name)
     if not chunk then error(name..": "..tostring(problem),0) end
     return chunk
 end
