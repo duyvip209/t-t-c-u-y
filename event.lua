@@ -1,5 +1,5 @@
 -- DUY_DUY_EVENT_MODULE_V1
--- duyvip209: file local event 1.lua -> GitHub event.lua.
+-- duyvip453: file local event 1.lua -> GitHub event.lua.
 -- Chỉ chứa logic tính năng, không dựng GUI/đọc config hoặc bật worker khi load.
 -- MỤC LỤC: AF-01 API | AF-02 Dọn mục tiêu | AF-03 Chọn mục tiêu
 -- AF-04 Lượt farm | AF-05 Dừng | AF-06 Callback toggle/worker.
@@ -485,7 +485,7 @@ end
 -- CHỨC NĂNG MỚI: thêm khối riêng tại đây, trước return features.
 -- ==================== EVENT STORE ====================
 local eventStore=(function()
--- Mystery Store / duyvip209. UI và cấu hình nằm trong UI.lua.
+-- Mystery Store / duyvip453. UI và cấu hình nằm trong UI.lua.
 -- MS-CORE | MS-MOVE | MS-ACTION | MS-REGISTER | MS-LEVEL | MS-DECOR
 -- MS-COMBINE | MS-STOCK | MS-MERCHANT | MS-GIFT | MS-BOOST | MS-FARM | MS-OPTIMIZE | MS-WORKERS.
 local features = {}
@@ -1070,6 +1070,20 @@ end
 local function merchantStep(c)
     local flag="EventStoreAutoMerchant"
     if not enabled(flag) or lease or os.clock()<(controller.nextOffers or 0) then return false end
+    local bestId,bestValue
+    for _,id in ipairs(c.api.decorDefs.IDS) do
+        local value=c.api.decor.Value(id)
+        if type(value)=="number" and value==value and value>0 and value<math.huge
+            and (not bestValue or value>bestValue) then
+            bestId,bestValue=id,value
+        end
+    end
+    -- Đủ decor tốt nhất cho các ô hiện mở thì không cần ghé quầy/lấy offers.
+    -- Tính lại mỗi lượt để tự mua tiếp khi nhà mở thêm ô hoặc người dùng tháo đồ.
+    if bestId and not merchantNeeded(c,bestId) then
+        report("merchant",nil)
+        return false
+    end
     if not controller.merchantConnection then
         controller.merchantConnection=c.api.network.Fired("Merchant_Updated"):Connect(function(offers)
             if controller.active and type(offers)=="table" then controller.offers=offers;controller.nextOffers=0 end
@@ -1084,6 +1098,10 @@ local function merchantStep(c)
     local shelf=controller.offers and controller.offers.MysteryStoreDecorMerchant
     if not shelf then
         -- Một số server chỉ gửi offers sau khi quầy ở gần được đăng ký.
+        -- Quầy đổi hàng mỗi 10 phút, tránh cứ 15 giây lại rời khu farm.
+        if controller.merchantVisitScope==c.scope and os.clock()<(controller.nextMerchantVisitAt or 0) then return false end
+        controller.merchantVisitScope=c.scope
+        controller.nextMerchantVisitAt=os.clock()+600
         local moved=approach(c,flag,machineSpot(c,"MysteryStoreDecorMerchant"))
         local owned=lease
         if moved then task.wait(0.5) end
