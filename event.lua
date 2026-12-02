@@ -183,8 +183,7 @@ local function statsDependencies()
     local lib=assert(game:GetService("ReplicatedStorage"):WaitForChild("Library",10),"Game Library unavailable")
     statsApi={
         save=require(lib.Client.Save), currency=require(lib.Client.CurrencyCmds),
-        map=require(lib.Client.MapCmds), pets=require(lib.Client.PetCmds),
-        eggs=require(lib.Client.EggCmds), zones=require(lib.Directory.Zones),
+        pets=require(lib.Client.PetCmds), eggs=require(lib.Client.EggCmds),
         directory=require(lib.Directory.Pets), items=require(lib.Items),
         calc=require(lib.Balancing.CalcPetPower), constants=require(lib.Balancing.Constants),
         store=require(lib.Client.MysteryStoreCmds),
@@ -501,6 +500,16 @@ local assigned = {}
 local nativeFarm={owned=false,nextAttempt=0}
 local workMetrics={targetScans=0,targetReads=0,bulkSends=0,taps=0,requests=0,rejected=0}
 local kindNextAt={}
+local nextCooldownSweep=0
+local function trimCooldowns()
+    local now=os.clock()
+    if now<nextCooldownSweep then return end
+    nextCooldownSweep=now+30
+    -- UID đã dùng không cần giữ sau hạn; giữ nguyên pending và cooldown còn hiệu lực.
+    for key,expires in pairs(session.nextAt) do
+        if type(expires)~="number" or expires<=now then session.nextAt[key]=nil end
+    end
+end
 local padContext
 local movement={mode="teleport",timeout=45,version=0}
 local boostSelection={CustomerRarity=true,BoxDrops=true}
@@ -1236,7 +1245,7 @@ local function resetTargetCache()
     targetCache={models={},pending={},connections={},nextScan=0}
 end
 local function clearFarm()
-    if dependencies then
+    if dependencies and next(assigned)~=nil then
         for _,pet in pairs(dependencies.playerPet.GetByPlayer(dependencies.player) or {}) do
             local uid=pet.euid and assigned[pet.euid]
             if uid and pet:GetTargetType()=="Breakable" and pet:GetTargetValue()==uid then pet:ClearTarget() end
@@ -1520,6 +1529,7 @@ end
 -- ============================================================================
 -- [MS-WORKERS] Main tuần tự; farm/gift/boost riêng, không bị animation giữ vòng chính.
 local function mainStep(c)
+    trimCooldowns()
     if waiting("main",c) or lease then return end
     -- Establish native farming once, then park before independent operations.
     -- Only plot changes / disabled native farming require another setup visit.
@@ -1661,7 +1671,11 @@ local function worker(name,delay,step)
             local ok,problem=pcall(function()
                 if controller.entryMoving then return end
                 local c=context()
-                if c then step(c) elseif name=="farm" then clearFarm();releaseNativeFarm();padContext=nil end
+                if c then step(c) elseif name=="farm" then
+                    clearFarm()
+                    if targetCache.folder then resetTargetCache() end
+                    releaseNativeFarm();padContext=nil
+                end
             end)
             if not ok then
                 if lease and lease.flag~="EventStoreAutoGift" and name=="main"
