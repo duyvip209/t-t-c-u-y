@@ -98,6 +98,10 @@ end
 
 -- Gửi cả đội pet theo lô và ưu tiên giữ mục tiêu còn sống.
 local function fastFarmStep(state)
+    if instancing.GetInstanceID() then
+        if state.zone then clearFastFarmTargets(playerPet.GetByPlayer(player) or {}, state.assigned);state.zone=nil end
+        return -- Event instances have their own scoped farmer.
+    end
     local zone = map.IsInDottedBox() and map.GetCurrentZone() or nil
     local pets = playerPet.GetByPlayer(player) or {}
     if zone ~= state.zone then
@@ -184,6 +188,7 @@ features.FarmFastFarm = {
 features.FarmAutoTap = {
     duy = function(on)
         run("tap", on, 0.08, function()
+            if instancing.GetInstanceID() then return 0.5 end
             local zone = map.GetCurrentZone()
             if not zone then return end
 
@@ -346,7 +351,7 @@ local function openSelectedGifts()
                     while openingGifts and selectedGifts[current] do
                         local live = readGiftAmounts()
                         if live and (live[current] or 0) < before then break end
-                        task.wait()
+                        task.wait(0.15)
                     end
                 else
                     local message = tostring((ok and reason or (not ok and success)) or ""):lower()
@@ -355,10 +360,10 @@ local function openSelectedGifts()
                     task.wait(retryDelay)
                 end
             else
-                task.wait(0.5)
+                task.wait(2)
             end
         else
-            task.wait(0.5)
+            task.wait(2)
         end
     end
     giftJob = nil
@@ -413,7 +418,10 @@ local function enchantSlots(data)
 end
 
 -- Xếp các stack enchant trong kho từ cấp cao xuống thấp.
+local enchantCache,enchantCacheAt,enchantCacheRevision
 local function enchantCandidates()
+    local now=os.clock()
+    if enchantCache and enchantCacheRevision==enchantRevision and now-enchantCacheAt<3 then return enchantCache end
     local items = {}
     for uid, item in pairs(enchantItems:All()) do
         items[#items + 1] = {
@@ -424,6 +432,7 @@ local function enchantCandidates()
         if a.tier == b.tier then return a.uid < b.uid end
         return a.tier > b.tier
     end)
+    enchantCache,enchantCacheAt,enchantCacheRevision=items,now,enchantRevision
     return items
 end
 
@@ -555,7 +564,7 @@ features.AutoEquipEnchant = {
                     lastError = tostring(err)
                     warn("[Auto Enchant] " .. lastError)
                 elseif ok then lastError = nil end
-                task.wait(0.5)
+                task.wait(1)
             end
         end)
     end,
@@ -1476,8 +1485,8 @@ local function startProcessing()
     task.defer(function()
         local lastError
         while controller.active and first <= last do
-            local deadline = os.clock()+0.002
-            for _=1,120 do
+            local deadline = os.clock()+0.00075
+            for _=1,64 do
                 if first>last or os.clock()>=deadline then break end
                 local entry=queue[first]
                 queue[first]=nil
