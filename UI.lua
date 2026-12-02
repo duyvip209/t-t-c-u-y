@@ -859,16 +859,26 @@ local function startStatistics()
         else lastErrors[key]=nil end
     end
     statsJob=task.defer(function()
+        local nextInfo,nextInventory,nextBoost=0,0,0
         while not controller.stopped do
+            local visible=panel.Visible
+            local now=os.clock()
             if gui.Enabled then
-                if type(statistics.ReadBoostInfo)=="function" then
+                if visible and now>=nextBoost and type(statistics.ReadBoostInfo)=="function" then
+                    nextBoost=now+1
                     update("Boosts",statistics.ReadBoostInfo,renderBoostInfo)
                 end
-                update("Info1",statistics.ReadInfo1,renderInfo1)
-                update("Info2",statistics.ReadInfo2,renderInfo2)
-                update("Inventory",statistics.ReadInventory,renderInventory)
+                if now>=nextInfo then
+                    nextInfo=now+(visible and 2 or 10)
+                    update("Info1",statistics.ReadInfo1,renderInfo1)
+                    update("Info2",statistics.ReadInfo2,renderInfo2)
+                end
+                if visible and now>=nextInventory then
+                    nextInventory=now+5
+                    update("Inventory",statistics.ReadInventory,renderInventory)
+                end
             end
-            task.wait(1)
+            task.wait(visible and 1 or 5)
         end
     end)
 end
