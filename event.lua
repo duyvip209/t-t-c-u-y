@@ -499,6 +499,8 @@ local dependencies
 local lease
 local assigned = {}
 local nativeFarm={owned=false,nextAttempt=0}
+local workMetrics={targetScans=0,targetReads=0,bulkSends=0,taps=0,requests=0,rejected=0}
+local kindNextAt={}
 local padContext
 local movement={mode="teleport",timeout=45,version=0}
 local boostSelection={CustomerRarity=true,BoxDrops=true}
@@ -755,7 +757,7 @@ end
 local function dispatch(c,flag,p,send,check,spot,forceNear,channel)
     channel=channel or "main"
     if (lease and channel~="boost") or not valid(c,flag) or waiting(channel,c)
-        or os.clock()<(session.nextAt[p.key] or 0) then return false end
+        or os.clock()<(session.nextAt[p.key] or 0) or os.clock()<(kindNextAt[p.kind] or 0) then return false end
     local owned
     -- FastFarm + Stock owns the pad. Background operations may try remotely,
     -- but a remembered proximity error must not drag the player off the pad.
@@ -771,14 +773,18 @@ local function dispatch(c,flag,p,send,check,spot,forceNear,channel)
     end
     p.scope=c.scope;p.at=os.clock()
     session.pending[channel]=p
+    workMetrics.requests+=1
     local ok,accepted,message=pcall(send,fresh)
     if not controller.active then return true end
     session.nextAt[p.key]=os.clock()+0.5
     if ok and accepted==true then report(p.kind,nil)
     elseif ok then
+        workMetrics.rejected+=1
         session.pending[channel]=nil
         local seconds=tonumber(tostring(message):match("([%d.]+)%s*second")) or 0
         session.nextAt[p.key]=os.clock()+math.max(3,math.min(30,seconds))
+        -- A rejected stack must not be replaced by a new UID every tick.
+        kindNextAt[p.kind]=os.clock()+math.max(2,math.min(30,seconds))
         if distanceError(message) and spot then controller.near[p.kind]=true end
         report(p.kind,message or "Game chưa chấp nhận thao tác.")
     else report(p.kind,accepted) end
@@ -875,6 +881,8 @@ end
 local function decorStep(c)
     local flag="EventStoreAutoDecor"
     if not enabled(flag) then return false end
+    if os.clock()<(controller.nextDecorCheck or 0) then return false end
+    controller.nextDecorCheck=os.clock()+1
     local slot,id=decorChoice(c)
     if not slot then return false end
     local plinths=c.model:FindFirstChild("Plinths")
@@ -917,6 +925,8 @@ end
 local function combineStep(c)
     local flag="EventStoreAutoCombine"
     if not enabled(flag) then return false end
+    if os.clock()<(controller.nextCombineCheck or 0) then return false end
+    controller.nextCombineCheck=os.clock()+0.5
     local choice=combineChoice(c)
     if not choice then return false end
     choice.kind="combine";choice.key="combine:"..choice.uid
@@ -1219,6 +1229,12 @@ end
 
 -- ============================================================================
 -- [MS-FARM] Giữ mục tiêu sống, chia pet/bulk; chỉ AreaID thuộc plot của mình.
+local targetCache:any={models={},pending={},connections={},nextScan=0}
+local lastSentAssignments={}
+local function resetTargetCache()
+    for _,connection in ipairs(targetCache.connections) do connection:Disconnect() end
+    targetCache={models={},pending={},connections={},nextScan=0}
+end
 local function clearFarm()
     if dependencies then
         for _,pet in pairs(dependencies.playerPet.GetByPlayer(dependencies.player) or {}) do
@@ -1227,17 +1243,54 @@ local function clearFarm()
         end
     end
     table.clear(assigned)
+    table.clear(lastSentAssignments)
 end
 local function farmTargets(c)
     local things=workspace:FindFirstChild("__THINGS")
     local folder=things and things:FindFirstChild("Breakables")
     local result={}
     if not folder then return result end
-    for _,model in ipairs(folder:GetChildren()) do
-        if model:GetAttribute("ParentType")==c.api.instanceParent and model:GetAttribute("ParentID")=="MysteryStore"
+    if targetCache.folder~=folder or targetCache.scope~=c.scope then
+        resetTargetCache()
+        targetCache.folder=folder;targetCache.scope=c.scope
+        local function include(model)
+            local area=model:GetAttribute("AreaID")
+            if area==nil then targetCache.pending[model]=true
+            elseif area=="MysteryStoreZone_"..c.scope then targetCache.models[model]=true end
+            controller.nextTargets=0
+        end
+        targetCache.connections={folder.ChildAdded:Connect(include),folder.ChildRemoved:Connect(function(model)
+            targetCache.models[model]=nil;targetCache.pending[model]=nil
+        end)}
+    end
+    if os.clock()>=targetCache.nextScan then
+        targetCache.nextScan=os.clock()+2
+        table.clear(targetCache.models)
+        table.clear(targetCache.pending)
+        workMetrics.targetScans+=1
+        for _,model in ipairs(folder:GetChildren()) do
+            if model:GetAttribute("ParentType")==c.api.instanceParent and model:GetAttribute("ParentID")=="MysteryStore"
+                and model:GetAttribute("AreaID")=="MysteryStoreZone_"..c.scope then
+                targetCache.models[model]=true
+            elseif model:GetAttribute("AreaID")==nil then
+                targetCache.pending[model]=true
+            end
+        end
+    end
+    for model in pairs(targetCache.pending) do
+        local area=model:GetAttribute("AreaID")
+        if model.Parent~=folder or area~=nil then
+            targetCache.pending[model]=nil
+            if model.Parent==folder and area=="MysteryStoreZone_"..c.scope then targetCache.models[model]=true end
+        end
+    end
+    for model in pairs(targetCache.models) do
+        if model.Parent==folder and model:GetAttribute("ParentType")==c.api.instanceParent
+            and model:GetAttribute("ParentID")=="MysteryStore"
             and model:GetAttribute("AreaID")=="MysteryStoreZone_"..c.scope then
             local uid=model:GetAttribute("BreakableUID")
             local data=uid and c.api.breaks.Get(uid)
+            workMetrics.targetReads+=1
             if data and data.health>0 and not data.disableDamage then result[#result+1]={uid=uid,health=data.health} end
         end
     end
@@ -1256,15 +1309,17 @@ local function farmStep(c)
     if now>=(controller.nextEquip or 0) then c.api.pets.EquipBest();controller.nextEquip=now+15 end
     if not valid(c,"EventStoreFastFarm") then return end
     local targets=farmTargets(c)
-    if #targets==0 then clearFarm();return end
+    if #targets==0 then clearFarm();controller.nextTargets=now+0.25;return end
     local counts,eligible,new={},{},{}
     for _,target in ipairs(targets)do eligible[target.uid]=true end
     local idle={}
+    local mismatched=false
     for _,pet in pairs(c.api.playerPet.GetByPlayer(c.api.player) or {})do
         local id=pet.euid
         if id then
             local uid=assigned[id]
             if uid and eligible[uid] then new[id]=uid;counts[uid]=(counts[uid] or 0)+1 else idle[#idle+1]=id end
+            if uid and (pet:GetTargetType()~="Breakable" or pet:GetTargetValue()~=uid) then mismatched=true end
         end
     end
     for _,id in ipairs(idle)do
@@ -1273,13 +1328,17 @@ local function farmStep(c)
         new[id]=best;counts[best]=(counts[best] or 0)+1
     end
     local changed=false
-    for id,uid in pairs(new)do if assigned[id]~=uid then changed=true;break end end
+    for id,uid in pairs(new)do if lastSentAssignments[id]~=uid then changed=true;break end end
+    if not changed then for id in pairs(lastSentAssignments)do if new[id]==nil then changed=true;break end end end
     assigned=new
     if not valid(c,"EventStoreFastFarm") then return end
-    if next(new) and (changed or now>=(controller.nextBulk or 0))then
-        c.api.network.Fire("Breakables_JoinPetBulk",new);controller.nextBulk=now+1
+    if next(new) and now>=(controller.nextBulk or 0) and (changed or mismatched)then
+        c.api.network.Fire("Breakables_JoinPetBulk",new);controller.nextBulk=now+0.25
+        lastSentAssignments=table.clone(new)
+        workMetrics.bulkSends+=1
     end
     c.api.network.UnreliableFire("Breakables_PlayerDealDamage",targets[1].uid)
+    workMetrics.taps+=1
 end
 
 -- ============================================================================
@@ -1287,13 +1346,59 @@ end
 -- Không sửa save, mạng, customers metadata, máy/pad, collision hoặc cách tính reward.
 local visualEdits={}
 local visualInstalled=false
+local sceneryQueue:any={}
+local sceneryIndex=1
+local scenerySeen=setmetatable({},{__mode="k"})
+local sceneryScanAt=0
+local customerPump
+local function restoreCustomerPump()
+    local old=customerPump
+    customerPump=nil
+    if old then
+        old.driver:Disconnect()
+        if old.connection.Connected~=false then pcall(function()old.connection:Enable()end) end
+    end
+    controller.customerRenderHz=nil
+end
+local function reduceCustomerRendering(a)
+    if not enabled("EventStoreOptimize") or a.instancing.GetInstanceID()~="MysteryStore" then
+        restoreCustomerPump();return
+    end
+    if customerPump and customerPump.connection.Connected~=false then return end
+    restoreCustomerPump()
+    if type(getconnections)~="function" or not debug or not debug.info then return end
+    -- Only throttle the Customers render callback, never its Networking table.
+    -- Server-time-based customer metadata and sale pushes keep running normally.
+    for _,connection in ipairs(getconnections(game:GetService("RunService").RenderStepped)) do
+        local fn=connection.Function
+        if type(fn)=="function" and connection.Enabled==true
+            and debug.info(fn,"s")=="ReplicatedStorage.Library.Client.MysteryStoreCmds.Customers" then
+            local elapsed=0
+            local driver=game:GetService("RunService").Heartbeat:Connect(function(dt)
+                if not enabled("EventStoreOptimize") or a.instancing.GetInstanceID()~="MysteryStore" then return end
+                elapsed+=dt
+                if elapsed+0.000001<0.2 then return end
+                local accumulated=elapsed;elapsed=0
+                local ok,problem=pcall(fn,accumulated)
+                if not ok then report("customerRender",problem) end
+            end)
+            local ok=pcall(function()connection:Disable()end)
+            if not ok then driver:Disconnect();return end
+            customerPump={connection=connection,driver=driver}
+            controller.customerRenderHz=5
+            break
+        end
+    end
+end
 -- Xóa hình khối nhà khác phía client; giữ cây plot, sàn và máy game tham chiếu.
 local function pruneOtherHouses(a)
     if not enabled("EventStoreOptimize") or a.instancing.GetInstanceID()~="MysteryStore" then return end
     local own=a.base.Plot()
     if not own or own:IsDestroyed() or own:GetOwner()~=a.player then return end
-    local count=0
-    for _,plot in ipairs(a.base.All()) do
+    local now=os.clock()
+    if sceneryIndex>#sceneryQueue and now>=sceneryScanAt then
+      table.clear(sceneryQueue);sceneryIndex=1;sceneryScanAt=now+15
+      for _,plot in ipairs(a.base.All()) do
         if plot~=own and not plot:IsDestroyed() then
             local model=plot:GetModel()
             local sections=model and model:FindFirstChild("Sections")
@@ -1303,15 +1408,11 @@ local function pruneOtherHouses(a)
                     if number then
                         for _,name in ipairs({"Level"..number,"Base"..number}) do
                             local scenery=level:FindFirstChild(name)
-                            if scenery then
+                            if scenery and now-(scenerySeen[scenery] or -math.huge)>=30 then
+                                scenerySeen[scenery]=now
                                 for _,part in ipairs(scenery:GetDescendants()) do
-                                    if not enabled("EventStoreOptimize") or a.base.Plot()~=own
-                                        or a.instancing.GetInstanceID()~="MysteryStore" then return end
-                                    if part:IsA("BasePart") and part.Anchored and part.Parent then
-                                        part:Destroy()
-                                        count+=1
-                                        controller.removedHouseParts=(controller.removedHouseParts or 0)+1
-                                        if count>=80 then return end
+                                    if part:IsA("BasePart") and part.Anchored then
+                                        sceneryQueue[#sceneryQueue+1]={part=part,plot=plot,scenery=scenery}
                                     end
                                 end
                             end
@@ -1320,9 +1421,24 @@ local function pruneOtherHouses(a)
                 end
             end
         end
+      end
     end
+    local deadline=os.clock()+0.002
+    local count=0
+    while sceneryIndex<=#sceneryQueue and count<80 and os.clock()<deadline do
+        local entry=sceneryQueue[sceneryIndex];sceneryQueue[sceneryIndex]=false;sceneryIndex+=1;count+=1
+        if not enabled("EventStoreOptimize") or ownPlot(a)~=own or a.instancing.GetInstanceID()~="MysteryStore" then return end
+        if entry.plot:GetOwner()~=a.player and not entry.plot:IsDestroyed() and entry.part.Parent
+            and entry.part:IsDescendantOf(entry.scenery) and entry.part.Anchored then
+            entry.part:Destroy()
+            controller.removedHouseParts=(controller.removedHouseParts or 0)+1
+        end
+    end
+    if sceneryIndex>#sceneryQueue then table.clear(sceneryQueue);sceneryIndex=1 end
 end
 local function restoreVisuals()
+    restoreCustomerPump()
+    table.clear(sceneryQueue);sceneryIndex=1;sceneryScanAt=0;table.clear(scenerySeen)
     if controller.sceneryJob then
         pcall(task.cancel,controller.sceneryJob)
         controller.sceneryJob=nil
@@ -1393,7 +1509,9 @@ local function installVisuals()
         while enabled("EventStoreOptimize") do
             local ok,problem=pcall(pruneOtherHouses,a)
             if not ok then report("scenery",problem) end
-            task.wait(2)
+            local renderOK,renderProblem=pcall(reduceCustomerRendering,a)
+            if not renderOK then report("customerRender",renderProblem) end
+            task.wait(sceneryIndex<=#sceneryQueue and 0.25 or 2)
         end
         controller.sceneryJob=nil
     end)
@@ -1426,6 +1544,7 @@ local function anyEnabled()
     return false
 end
 local function stopJobs()
+    resetTargetCache()
     for _,job in pairs(controller.jobs)do pcall(task.cancel,job)end
     table.clear(controller.jobs)
     if controller.merchantConnection then controller.merchantConnection:Disconnect();controller.merchantConnection=nil end
@@ -1570,7 +1689,7 @@ local function setToggle(flag,on,shared)
             pcall(leaveOwnedPad)
             pcall(releaseNativeFarm)
         end
-        if flag=="EventStoreFastFarm" then pcall(clearFarm) end
+        if flag=="EventStoreFastFarm" then pcall(clearFarm);resetTargetCache() end
         if lease and lease.flag==flag then pcall(releaseLease) end
         if flag=="EventStoreAutoMerchant" and controller.merchantConnection then
             controller.merchantConnection:Disconnect();controller.merchantConnection=nil
@@ -1578,10 +1697,10 @@ local function setToggle(flag,on,shared)
     end
     if not anyEnabled() then stopJobs();return end
     if not next(controller.jobs) then
-        worker("main",0.25,mainStep)
+        worker("main",0.5,mainStep)
         worker("farm",0.12,farmStep)
-        worker("gift",1,giftStep)
-        worker("boost",0.5,boostStep)
+        worker("gift",1.5,giftStep)
+        worker("boost",0.75,boostStep)
     end
 end
 controller.Status=function()
@@ -1591,7 +1710,7 @@ controller.Status=function()
     for id,count in pairs(boxKeep) do keep[id]=count end
     return {active=controller.active,flags=flags,movement=movement.mode,keepBoxes=keep,moving=lease and lease.flag,
         optimizePatches=controller.optimizeCount or 0,removedHouseParts=controller.removedHouseParts or 0,
-        pending=session.pending,errors=controller.errors,nativeFarmOwned=nativeFarm.owned,
+        pending=session.pending,errors=controller.errors,workMetrics=table.clone(workMetrics),customerRenderHz=controller.customerRenderHz,nativeFarmOwned=nativeFarm.owned,
         parkedOnPad=padContext~=nil and dependencies~=nil and dependencies.pad.OnPad() or false}
 end
 local function configure(settings)
