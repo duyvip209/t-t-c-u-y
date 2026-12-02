@@ -554,10 +554,18 @@ local function amount(data,class,id,uid)
     end
     return total
 end
+local function ownPlot(a)
+    local p=a.base.Plot()
+    if p and not p:IsDestroyed() and p:GetOwner()==a.player then return p end
+    -- The single-player lookup can lag behind plot replication/streaming.
+    for _,candidate in pairs(a.base.All()) do
+        if not candidate:IsDestroyed() and candidate:GetOwner()==a.player then return candidate end
+    end
+end
 local function context()
     local a=api()
     if a.instancing.GetInstanceID()~="MysteryStore" then return end
-    local p=a.base.Plot()
+    local p=ownPlot(a)
     if not p or p:IsDestroyed() or p:GetOwner()~=a.player then return end
     local model=p:GetModel()
     local character=a.player.Character
@@ -576,7 +584,7 @@ local function valid(c,flag)
     local humanoid=c.character:FindFirstChildOfClass("Humanoid")
     return a.instancing.GetInstanceID()=="MysteryStore" and a.player.Character==c.character
         and humanoid and humanoid.Health>0 and c.root.Parent==c.character
-        and c.plot==a.base.Plot() and not c.plot:IsDestroyed()
+        and c.plot==ownPlot(a) and not c.plot:IsDestroyed()
         and c.plot:GetModel()==c.model and c.model.Parent~=nil
 end
 local function tier(c,track)
@@ -624,7 +632,7 @@ local function leaveOwnedPad()
     local c=padContext
     padContext=nil
     if not c or c.api.instancing.GetInstanceID()~="MysteryStore" or c.api.player.Character~=c.character
-        or c.plot:IsDestroyed() or c.api.base.Plot()~=c.plot or not c.root.Parent then return end
+        or c.plot:IsDestroyed() or ownPlot(c.api)~=c.plot or not c.root.Parent then return end
     local landing=c.api.base.ZoneLanding(c.plot)
     if not landing then return end
     if lease and lease.context.scope==c.scope then lease.back=landing end
@@ -644,7 +652,7 @@ local function releaseLease(owned)
     local humanoid=c.character:FindFirstChildOfClass("Humanoid")
     if c.api.instancing.GetInstanceID()=="MysteryStore" and c.api.player.Character==c.character
         and humanoid and humanoid.Health>0
-        and not c.plot:IsDestroyed() and c.api.base.Plot()==c.plot and c.plot:GetModel()==c.model
+        and not c.plot:IsDestroyed() and ownPlot(c.api)==c.plot and c.plot:GetModel()==c.model
         and c.root.Parent==c.character and (c.root.Position-old.destination.Position).Magnitude<9
         and old.version==movement.version then
         local back=padHome(c) or old.back
@@ -1431,6 +1439,69 @@ controller.Stop=function()
     if controller.entryJob then pcall(task.cancel,controller.entryJob);controller.entryJob=nil end
     stopJobs();restoreVisuals()
 end
+-- [MS-ENTRY-SEARCH] Resolve own plot, stream the center / opposite ends, then
+-- land inside its break area once. Never use another player's house as home.
+local function recoverEntry()
+    if controller.entryReadyCharacter==api().player.Character then
+        local p=ownPlot(api())
+        if p and controller.entryReadyScope==tostring(p.Id) then return end
+    end
+    if lease then return end
+    local a=api()
+    local character=a.player.Character
+    local root=character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+    if not root or not humanoid or humanoid.Health<=0 then return end
+    local c=context()
+    local landing=c and a.base.ZoneLanding(c.plot)
+    if c and landing then
+        local flag
+        for name,on in pairs(controller.flags) do if on then flag=name;break end end
+        if not flag then return end
+        controller.entryMoving=true
+        local arrived=approach(c,flag,landing)
+        local owned=lease
+        if arrived and owned then
+            owned.back=landing
+            controller.entryReadyScope=c.scope
+            controller.entryReadyCharacter=character
+            controller.entrySearchIndex=0
+            report("entry",nil)
+        end
+        if owned then releaseLease(owned) end
+        controller.entryMoving=false
+        return
+    end
+    if os.clock()<(controller.nextEntrySearch or 0) then return end
+    controller.nextEntrySearch=os.clock()+4
+    local model=a.instancing.GetModel()
+    local ground=model and model:FindFirstChild("ZONE_GROUND")
+    local floor
+    for _,part in ipairs(ground and ground:GetDescendants() or {}) do
+        if part:IsA("BasePart") and part.CanCollide and (not floor or part.Size.X*part.Size.Z>floor.Size.X*floor.Size.Z) then floor=part end
+    end
+    if not floor then report("entry","Đang chờ sàn event tải để tìm nhà.");return end
+    local index=(controller.entrySearchIndex or 0)+1
+    if index>3 then
+        controller.entrySearchIndex=0
+        controller.nextEntrySearch=os.clock()+20
+        report("entry","Chưa tải được nhà sau khi tìm giữa và hai đầu map; chờ rồi tìm lại.")
+        return
+    end
+    controller.entrySearchIndex=index
+    local offset=index==1 and 0 or index==2 and 0.38 or -0.38
+    local point=floor.CFrame:PointToWorldSpace(floor.Size.Z>=floor.Size.X
+        and Vector3.new(0,floor.Size.Y/2+4,floor.Size.Z*offset)
+        or Vector3.new(floor.Size.X*offset,floor.Size.Y/2+4,0))
+    if not controller.active or a.instancing.GetInstanceID()~="MysteryStore" or a.player.Character~=character then return end
+    controller.entryMoving=true
+    root.AssemblyLinearVelocity=Vector3.zero
+    character:PivotTo(CFrame.new(point))
+    -- The map geometry determines search positions; no fixed plot ID/coords.
+    pcall(a.player.RequestStreamAroundAsync,a.player,point,2)
+    controller.entryMoving=false
+    report("entry","Đang tải khu vực "..index.."/3 để tìm nhà của bạn.")
+end
 -- Một luồng vào event dùng chung, kể cả khi chỉ bật Optimize từ launcher.
 local function ensureEntry()
     if controller.entryJob then return end
@@ -1449,13 +1520,17 @@ local function ensureEntry()
                 if not controller.active then return end
                 local stillWanted=false
                 for _,on in pairs(controller.flags)do if on then stillWanted=true;break end end
-                if not stillWanted or instancing.GetInstanceID()=="MysteryStore" or os.clock()<nextAttempt then return end
+                if not stillWanted then return end
+                if instancing.GetInstanceID()=="MysteryStore" then recoverEntry();return end
+                controller.entryReadyCharacter=nil;controller.entryReadyScope=nil
+                controller.entrySearchIndex=0
+                if os.clock()<nextAttempt then return end
                 nextAttempt=os.clock()+10
                 if instancing.DoesMeetRequirement("MysteryStore") then
                     instancing.Enter("MysteryStore")
                 end
             end)
-            if not ok then report("entry",problem) end
+            if not ok then controller.entryMoving=false;report("entry",problem) end
             task.wait(1)
         end
         controller.entryJob=nil
@@ -1465,6 +1540,7 @@ local function worker(name,delay,step)
     controller.jobs[name]=task.defer(function()
         while controller.active and anyEnabled() do
             local ok,problem=pcall(function()
+                if controller.entryMoving then return end
                 local c=context()
                 if c then step(c) elseif name=="farm" then clearFarm();releaseNativeFarm();padContext=nil end
             end)
