@@ -9,11 +9,7 @@ local player = game:GetService("Players").LocalPlayer
 local playerPet = require(game:GetService("ReplicatedStorage").Library.Client.PlayerPet)
 local originalSpeedMultiplier = playerPet.CalculateSpeedMultiplier
 local client = game:GetService("ReplicatedStorage").Library.Client
-local tele = require(client.TeleportMapCmds)
 local instancing = require(client.InstancingCmds)
-local worlds = require(client.Parent.Util.WorldsUtil)
-
-local dir = require(client.Parent.Directory)
 local net = require(client.Network)
 local map = require(client.MapCmds)
 local zones = require(client.ZoneCmds)
@@ -1529,7 +1525,8 @@ local function watchRoots()
     for _, root in ipairs({workspace, lighting, playerGui}) do
         connections[#connections+1]=root.DescendantAdded:Connect(function(instance)
             if not controller.active or not anyVisual() then return end
-            enqueue(instance,true)
+            -- DescendantAdded đã báo riêng từng node; không duyệt lại cả cây con.
+            enqueue(instance,false)
             startProcessing()
         end)
     end
@@ -1849,9 +1846,13 @@ api.Defaults={FarmAutoTap=true,FarmInfinityPetSpeed=true,FarmFastFarm=true,
 local loaded,all={},{}
 local hidden=setmetatable({},{__mode="k"})
 local uiConnections={}
+local uiAddedConnection
 local protectedGui
 local function restoreGameUI()
- for _,connection in ipairs(uiConnections) do connection:Disconnect() end
+ if uiAddedConnection then uiAddedConnection:Disconnect();uiAddedConnection=nil end
+ for _,record in pairs(uiConnections) do
+  record.enabled:Disconnect();record.destroying:Disconnect()
+ end
  table.clear(uiConnections)
  for gui,enabled in pairs(hidden) do if gui.Parent and gui.Enabled==false then gui.Enabled=enabled end end
  table.clear(hidden)
@@ -1864,12 +1865,18 @@ local function suppressGameUI(on)
   if gui==protectedGui or not gui:IsA("ScreenGui") or hidden[gui]~=nil then return end
   hidden[gui]=gui.Enabled
   gui.Enabled=false
-  uiConnections[#uiConnections+1]=gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+  local record={}
+  uiConnections[gui]=record
+  record.enabled=gui:GetPropertyChangedSignal("Enabled"):Connect(function()
    if gui.Enabled then gui.Enabled=false end
+  end)
+  record.destroying=gui.Destroying:Connect(function()
+   record.enabled:Disconnect();record.destroying:Disconnect()
+   uiConnections[gui]=nil;hidden[gui]=nil
   end)
  end
  for _,gui in ipairs(pg:GetChildren()) do hide(gui) end
- uiConnections[#uiConnections+1]=pg.ChildAdded:Connect(hide)
+ uiAddedConnection=pg.ChildAdded:Connect(hide)
 end
 function api.Stop()
  if antiAfkStop then antiAfkStop();antiAfkStop=nil end
