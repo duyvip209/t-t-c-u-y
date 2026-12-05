@@ -922,12 +922,62 @@ local function createToggle(id,caption)
         controlLabel.Text = value and "ON" or "Off"
         gradientFrom(value and greenTemplate or redTemplate,controlButton)
     end
+    control:Set(feature.default==true)
     registry:Register(id,"toggle",control,function(on) feature.duy(on,features) end,
         {name=caption,tab="Functions"})
     registered[#registered+1] = id
     connections[#connections+1] = controlButton.Activated:Connect(function()
         registry:Set(id,not control.value)
     end)
+end
+local function createBoxLockDropdown()
+    local id="EventStoreLockedBoxes"
+    local feature=assert(features[id],"Missing feature: "..id)
+    local options=feature.getOptions()
+    local slot=group(list,id,0,0,338,66)
+    slot.LayoutOrder=#list:GetChildren()
+    local title=text(slot,"Boxes to lock",4,19,178,28,true)
+    title.TextXAlignment=Enum.TextXAlignment.Left
+    local selector,label=button(slot,greenTemplate,"ChooseBoxes","Select",190,4,140,58)
+    selector.AnchorPoint=Vector2.new(1,0);selector.Position=UDim2.new(1,-6,0,4)
+    local menu=frame(panel,"BoxLockOptions",0,0,390,320,true,2)
+    menu.AnchorPoint=Vector2.new(0.5,0.5);menu.Position=UDim2.fromScale(0.5,0.5)
+    menu.Visible=false;menu.ZIndex=50
+    local scroll=Instance.new("ScrollingFrame")
+    scroll.BackgroundTransparency=1;scroll.BorderSizePixel=0
+    scroll.Position=UDim2.fromOffset(8,8);scroll.Size=UDim2.fromOffset(374,260)
+    scroll.CanvasSize=UDim2.fromOffset(0,#options*44);scroll.ScrollBarThickness=6
+    scroll.ZIndex=51;scroll.Parent=menu
+    local control={value={},options=options,multiSelect=true}
+    local labels={}
+    function control:Set(values)
+        assert(type(values)=="table","Choose boxes as a list")
+        local selected={}
+        for _,value in ipairs(values)do
+            assert(table.find(options,value),"Unknown lockable box: "..tostring(value))
+            if not table.find(selected,value)then selected[#selected+1]=value end
+        end
+        self.value=selected;label.Text=tostring(#selected).." selected"
+        for value,itemLabel in pairs(labels)do
+            itemLabel.Text=(table.find(selected,value)and "✓ "or "○ ")..value:gsub("MysteryStore ","")
+        end
+    end
+    for index,value in ipairs(options)do
+        local option,itemLabel=button(scroll,greenTemplate,"Box"..index,value,4,(index-1)*44,354,40)
+        labels[value]=itemLabel
+        connections[#connections+1]=option.Activated:Connect(function()
+            local selected=table.clone(control.value);local at=table.find(selected,value)
+            if at then table.remove(selected,at)else selected[#selected+1]=value end
+            registry:Set(id,selected)
+        end)
+    end
+    local close=button(menu,redTemplate,"CloseBoxOptions","Done",145,274,100,36)
+    for _,child in ipairs(menu:GetDescendants())do if child:IsA("GuiObject")then child.ZIndex=52 end end
+    connections[#connections+1]=close.Activated:Connect(function()menu.Visible=false end)
+    connections[#connections+1]=selector.Activated:Connect(function()menu.Visible=not menu.Visible end)
+    registry:Register(id,"dropdown",control,function(values)feature.duy(values)end,{name="Boxes to lock",tab="Functions"})
+    registered[#registered+1]=id
+    control:Set({})
 end
 -- BACKGROUND SETTINGS: API qua registry, không tạo nút.
 local function registerBackground(id,feature)
@@ -947,6 +997,7 @@ local function finish()
     for id,value in pairs(settings.Defaults) do merged[id]=value end
     for _,entry in ipairs(registry:List()) do
         known[entry.id] = entry.type
+        if features[entry.id]and features[entry.id].default~=nil then merged[entry.id]=features[entry.id].default end
         local value = savedControls[entry.id]
         if entry.type~="button" and value~=nil then
             if entry.type~="toggle" or type(value)=="boolean" then merged[entry.id]=value end
@@ -1001,9 +1052,13 @@ end
 configureBackground(registerBackground)
 -- EVENT STORE
 createToggle("EventStoreFastFarm","Event Fast Farm")
+createToggle("EventStoreAutoRainbowChest","Auto Rainbow Chest")
+createToggle("EventStoreRainbowUseChestBreaker","Use Chest Breaker")
 createToggle("EventStoreAutoRegister","Auto Upgrade Register")
 createToggle("EventStoreAutoLevel","Auto Upgrade House")
 createToggle("EventStoreAutoDecor","Auto Place Best Decor")
+createBoxLockDropdown()
+createToggle("EventStoreAutoLockBoxes","Auto Lock Boxes")
 createToggle("EventStoreAutoStock","Auto Stock Booth")
 createToggle("EventStoreAutoGift","Auto Open Event Gift")
 createToggle("EventStoreAutoBoost","Auto Use Event Boost")
