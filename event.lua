@@ -514,6 +514,22 @@ local padContext
 local movement={mode="teleport",timeout=45,version=0}
 local boostSelection={CustomerRarity=true,BoxDrops=true}
 local boxKeep: {[string]:number} = {["MysteryStore Box 3"]=0,["MysteryStore Box 4"]=0}
+-- [MS-KEEP] Nhận ID thật từ game, không giới hạn cứng Epic/Legendary.
+local function normalizeBoxKeep(values,current,boxes)
+    assert(type(values)=="table","eventStore.keepBoxes cần là bảng số lượng giữ")
+    local keep={}
+    for rung=1,boxes.Count()do
+        local box=boxes.Box(rung)
+        keep[box.Id]=current[box.Id]or 0
+    end
+    for id,value in pairs(values)do
+        assert(keep[id]~=nil,"keepBoxes không có box ID: "..tostring(id))
+        local count=tonumber(value)
+        assert(count and count>=0 and count<math.huge and count==math.floor(count),"Số hộp giữ cần là số nguyên >=0")
+        keep[id]=count
+    end
+    return keep
+end
 
 -- ============================================================================
 -- [MS-CORE] API chỉ nạp khi bật tính năng; load module không khởi tạo worker.
@@ -1747,13 +1763,8 @@ local function configure(settings)
     local keep={}
     for id,count in pairs(boxKeep) do keep[id]=count end
     if settings.keepBoxes~=nil then
-        assert(type(settings.keepBoxes)=="table","eventStore.keepBoxes cần là bảng số lượng giữ")
-        for id,value in pairs(settings.keepBoxes) do
-            assert(boxKeep[id]~=nil,"keepBoxes chỉ hỗ trợ MysteryStore Box 3 và MysteryStore Box 4")
-            local count=tonumber(value)
-            assert(count and count>=0 and count<math.huge and count==math.floor(count),"Số hộp giữ cần là số nguyên >=0")
-            keep[id]=count
-        end
+        local library=game:GetService("ReplicatedStorage").Library
+        keep=normalizeBoxKeep(settings.keepBoxes,boxKeep,require(library.Types.MysteryStore.Boxes))
     end
     movement.version+=1
     movement.mode, movement.timeout=mode,timeout
